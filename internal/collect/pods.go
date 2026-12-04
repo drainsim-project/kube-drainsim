@@ -16,12 +16,16 @@ import (
 )
 
 // Pods는 대상 노드의 전체 Pod와 종료되지 않은 Pod의 소유자 DaemonSet을 조회합니다.
+// CLI 실행 주체에는 대상 Node에 대한 클러스터 범위의 nodes get 권한이 필요합니다.
 // PDBs는 채우지 않습니다. 호출자는 PDB 조회까지 완료한 뒤 Snapshot을 분석해야 합니다.
 // 각 API 요청은 별도로 실행되므로 동일 시점의 클러스터 상태를 보장하지 않습니다.
 // NotFound인 DaemonSet은 제외하고, 다른 조회 오류에는 부분 결과 대신 빈 Snapshot을 반환합니다.
 func Pods(ctx context.Context, client kubernetes.Interface, nodeName string) (analyze.Snapshot, error) {
 	if nodeName == "" {
 		return analyze.Snapshot{}, fmt.Errorf("node name must not be empty")
+	}
+	if _, err := client.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{}); err != nil {
+		return analyze.Snapshot{}, fmt.Errorf("get node %q: %w", nodeName, err)
 	}
 	pods, err := client.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{
 		FieldSelector: fields.OneTermEqualSelector("spec.nodeName", nodeName).String(),
