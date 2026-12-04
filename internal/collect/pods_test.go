@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/drainsim-project/kube-drainsim/internal/analyze"
@@ -53,7 +54,7 @@ func TestPods(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := fake.NewClientset()
+			client := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}})
 			// Inspect the request explicitly; fake clients do not replace API-server filtering tests.
 			client.PrependReactor("list", "pods", func(action ktesting.Action) (bool, runtime.Object, error) {
 				list := action.(ktesting.ListAction)
@@ -84,7 +85,7 @@ func TestPods(t *testing.T) {
 			if !reflect.DeepEqual(gotNamespaces, tt.namespaces) {
 				t.Fatalf("lookup namespaces: %v, want %v", gotNamespaces, tt.namespaces)
 			}
-			if len(client.Actions()) != 1+len(tt.namespaces) {
+			if len(client.Actions()) != 2+len(tt.namespaces) {
 				t.Fatalf("unexpected API actions: %#v", client.Actions())
 			}
 		})
@@ -106,7 +107,7 @@ func TestPodsErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := fake.NewClientset()
+			client := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}})
 			pods := []corev1.Pod{daemonPod("ops", "one", corev1.PodRunning), daemonPod("ops", "two", corev1.PodPending)}
 			client.PrependReactor("list", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
 				return true, &corev1.PodList{Items: pods}, tt.listErr
@@ -134,9 +135,9 @@ func TestPodsErrors(t *testing.T) {
 					t.Fatalf("missing owner must retain pods: %#v", got)
 				}
 			}
-			wantActions := 2
+			wantActions := 3
 			if tt.listErr != nil {
-				wantActions = 1
+				wantActions = 2
 			}
 			if len(client.Actions()) != wantActions {
 				t.Fatalf("got %d actions, want %d", len(client.Actions()), wantActions)
@@ -150,5 +151,38 @@ func TestPodsEmptyNode(t *testing.T) {
 	_, err := Pods(context.Background(), client, "")
 	if err == nil || len(client.Actions()) != 0 {
 		t.Fatalf("empty node must fail before API requests: %v", err)
+	}
+}
+
+func TestPodsNodeLookupErrors(t *testing.T) {
+	const nodeName = "wroker-1"
+	tests := []struct {
+		name      string
+		forbidden bool
+		isError   func(error) bool
+	}{
+		{name: "missing node", isError: apierrors.IsNotFound},
+		{name: "forbidden node", forbidden: true, isError: apierrors.IsForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewClientset()
+			if tt.forbidden {
+				client.PrependReactor("get", "nodes", func(ktesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(corev1.Resource("nodes"), nodeName, errors.New("denied"))
+				})
+			}
+			got, err := Pods(context.Background(), client, nodeName)
+			if !tt.isError(err) || !strings.Contains(err.Error(), nodeName) {
+				t.Fatalf("unexpected node lookup error: %v", err)
+			}
+			if !reflect.DeepEqual(got, analyze.Snapshot{}) {
+				t.Fatalf("returned partial snapshot: %#v", got)
+			}
+			actions := client.Actions()
+			if len(actions) != 1 || !actions[0].Matches("get", "nodes") || actions[0].(ktesting.GetAction).GetName() != nodeName {
+				t.Fatalf("unexpected API actions: %#v", actions)
+			}
+		})
 	}
 }
