@@ -14,6 +14,9 @@ import (
 	"github.com/spf13/pflag"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
+
+	// kubectl처럼 kubeconfig의 auth-provider(oidc)를 쓸 수 있도록 인증 플러그인을 등록합니다.
+	_ "k8s.io/client-go/plugin/pkg/client/auth"
 )
 
 func main() {

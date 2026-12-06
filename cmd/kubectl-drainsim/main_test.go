@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -154,6 +156,39 @@ func TestRunEmptyNode(t *testing.T) {
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || report.Node != "worker-empty" || report.Pods == nil || len(report.Pods) != 0 {
 		t.Fatalf("got %q and parse error %v, want an empty pods array", stdout.String(), err)
+	}
+}
+
+// newClient는 클라이언트를 만들 때 API 서버에 접속하지 않으므로 127.0.0.1:1로 요청을 보내지 않습니다.
+func TestNewClientOIDCAuthProvider(t *testing.T) {
+	kubeconfig := filepath.Join(t.TempDir(), "config")
+	const data = `apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: https://127.0.0.1:1
+    insecure-skip-tls-verify: true
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user:
+    auth-provider:
+      name: oidc
+      config:
+        idp-issuer-url: https://issuer.invalid
+        client-id: drainsim-test
+`
+	if err := os.WriteFile(kubeconfig, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newClient(kubeconfig, ""); err != nil {
+		t.Fatalf("newClient with an oidc auth-provider kubeconfig: %v", err)
 	}
 }
 
