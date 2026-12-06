@@ -3,6 +3,7 @@ module github.com/drainsim-project/kube-drainsim
 go 1.27.3
 
 require (
+	github.com/spf13/pflag v1.0.6
 	k8s.io/api v0.34.11
 	k8s.io/apimachinery v0.34.11
 	k8s.io/client-go v0.34.11

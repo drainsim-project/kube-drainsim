@@ -26,10 +26,7 @@ dry-run은 거절 여부만 알려 주고, 어떤 PDB의 어떤 값 때문에 �
 - 클러스터는 조회만 하고, drain, cordon, 설정 변경은 하지 않습니다.
 - kubectl 플러그인 `kubectl-drainsim`으로 만들어 `kubectl drainsim <node>`로 실행합니다.
 - 분석 시점의 상태로 지금 eviction이 허용되는지와 그 근거만 판단합니다. 예산이 언제 회복될지, drain이 최종적으로 성공할지는 판단하지 않습니다.
-
-**제안**
-
-- 결과를 터미널 표와 JSON으로 출력합니다.
+- 결과는 기본으로 터미널 표에 출력하고, `-o json`을 지정하면 JSON으로 출력합니다.
 
 **범위 밖**
 
@@ -83,18 +80,24 @@ dry-run은 거절 여부만 알려 주고, 어떤 PDB의 어떤 값 때문에 �
 
 `no-budget`과 `blocked`는 지금 eviction이 거절되는 근거를 설명합니다. 예산이 회복될지, 언제 회복될지, drain이 최종적으로 성공할지는 판단하지 않습니다. `evictable`도 PDB가 막지 않는다는 뜻일 뿐, drain 전체의 성공이나 서비스 가용성을 보장하지 않습니다.
 
-## 출력 예시 (제안)
+<a name="출력-예시-제안"></a>
+
+## 출력 예시
+
+표와 JSON 출력은 구현되어 있습니다. 아래는 현재 출력 형식의 예시이며, 장기적인 JSON 호환성 정책은 아직 정하지 않았습니다.
 
 ```text
 $ kubectl drainsim worker-1
-NAMESPACE     POD                RESULT       REASON
-shop          web-6d4f9c-abcde   evictable    PDB web: disruptionsAllowed=1
-shop          web-6d4f9c-fghij   no-budget    PDB web: budget used by web-6d4f9c-abcde
-payment       api-0              blocked      PDB api: disruptionsAllowed=0, desiredHealthy=1, expectedPods=1
-kube-system   kube-proxy-x2k9q   skipped      DaemonSet (--ignore-daemonsets)
-ops           debug              needs-flag   no controller (--force)
-batch         report-7xk2p       undetermined PDB report: observedGeneration 2 < generation 3
+NAMESPACE    POD               RESULT        REASON
+shop         web-6d4f9c-abcde  evictable     PDB web: disruptionsAllowed=1
+shop         web-6d4f9c-fghij  no-budget     PDB web: disruptionsAllowed=1, budget used by web-6d4f9c-abcde
+payment      api-0             blocked       PDB api: disruptionsAllowed=0, desiredHealthy=1 >= expectedPods=1
+kube-system  kube-proxy-x2k9q  skipped       DaemonSet (--ignore-daemonsets)
+ops          debug             needs-flag    no controller (--force)
+batch        report-7xk2p      undetermined  PDB report: status.observedGeneration=2 < metadata.generation=3
 ```
+
+`kubectl drainsim worker-1 -o json`은 대상 노드의 모든 Pod 분석 결과를 출력합니다. 아래 예시는 위 표에서 `payment/api-0` 한 건만 발췌하고, 읽기 쉽도록 줄바꿈과 들여쓰기를 넣었습니다. 실제 CLI는 한 줄 JSON을 출력합니다.
 
 ```json
 {
@@ -105,7 +108,7 @@ batch         report-7xk2p       undetermined PDB report: observedGeneration 2 <
       "name": "api-0",
       "result": "blocked",
       "pdbs": ["api"],
-      "reason": "disruptionsAllowed=0, desiredHealthy=1, expectedPods=1"
+      "reason": "PDB api: disruptionsAllowed=0, desiredHealthy=1 >= expectedPods=1"
     }
   ]
 }

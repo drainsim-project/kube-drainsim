@@ -1,10 +1,60 @@
 # drainsim
 
-노드를 drain하기 전에 어떤 Pod의 eviction이 PodDisruptionBudget(PDB) 때문에 거절되는지, 그 근거와 함께 설명하는 kubectl 플러그인입니다. Go로 개발하며 `kubectl drainsim <node>`로 실행하는 것을 목표로 합니다.
+노드를 drain하기 전에 어떤 Pod의 eviction이 PodDisruptionBudget(PDB) 때문에 거절되는지, 그 근거와 함께 설명하는 kubectl 플러그인입니다. `kubectl drainsim <node>`로 실행합니다.
 
 ## 목적
 
 대상 노드의 Pod와 PDB를 연결해 판단 근거를 보여 주는 것이 목표입니다. 클러스터는 조회만 하며, 실제 drain은 별도의 재현 환경에서 검증합니다. `kubectl drain --dry-run=server`와의 차이와 판단 규칙은 [설계와 범위](docs/design.md)에 있습니다.
+
+---
+
+## 빌드와 실행
+
+Go와 kubectl을 준비하고 저장소 루트에서 빌드합니다. Go 버전과 개발 도구는 [개발 환경](docs/development.md)을 따릅니다.
+
+Bash (Linux 또는 macOS):
+
+```bash
+mkdir -p "$HOME/.local/bin"
+go build -o "$HOME/.local/bin/kubectl-drainsim" ./cmd/kubectl-drainsim
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+PowerShell (Windows):
+
+```powershell
+$drainsimBin = Join-Path $env:LOCALAPPDATA "drainsim\bin"
+New-Item -ItemType Directory -Path $drainsimBin -Force | Out-Null
+go build -o (Join-Path $drainsimBin "kubectl-drainsim.exe") ./cmd/kubectl-drainsim
+$env:PATH = "$drainsimBin;$env:PATH"
+```
+
+위 PATH 설정은 현재 터미널에 적용됩니다. 새 터미널에서도 실행하려면 해당 디렉터리를 PATH에 등록합니다.
+
+```sh
+kubectl drainsim worker-1
+kubectl drainsim worker-1 -o json
+kubectl drainsim worker-1 --kubeconfig ./kubeconfig --context my-context
+```
+
+기본 출력은 표이며 `-o json`으로 JSON을 선택합니다. `--kubeconfig`와 `--context`는 `drainsim` 뒤에 쓰며, 노드 이름 뒤에도 둘 수 있습니다. 생략하면 기존 kubeconfig 선택 규칙(`KUBECONFIG` 또는 기본 `~/.kube/config`)과 현재 context를 사용합니다.
+
+분석 기준은 `kubectl drain`의 `--ignore-daemonsets --delete-emptydir-data` 사용, `--force` 미사용으로 고정되어 있습니다. drainsim은 실제 drain이나 cordon을 실행하지 않습니다.
+
+분석 결과는 표준 출력에 씁니다. `blocked` 같은 판정도 정상 분석 결과이므로 조회와 출력이 완료되면 종료 코드는 0입니다. 설정, 조회 또는 출력 오류는 표준 오류에 쓰고 0이 아닌 종료 코드로 끝납니다.
+
+## 조회 권한
+
+kubeconfig의 실행 주체에는 다음 권한이 필요합니다. 권한 오류나 통신 오류가 발생하면 분석을 중단합니다.
+
+| API 그룹 | 리소스 | 동작 | 범위 |
+| --- | --- | --- | --- |
+| 코어 (`""`) | `nodes` | `get` | 대상 노드, 클러스터 범위 |
+| 코어 (`""`) | `pods` | `list` | 모든 네임스페이스 |
+| `apps` | `daemonsets` | `get` | 대상 Pod의 소유자 DaemonSet이 있는 네임스페이스 |
+| `policy` | `poddisruptionbudgets` | `list` | 대상 Pod가 있는 네임스페이스 |
+
+폐기 가능한 kind 환경에서의 실행과 실제 drain 비교는 [로컬 Kubernetes 검증](docs/local-cluster.md)을 따릅니다.
 
 ---
 
