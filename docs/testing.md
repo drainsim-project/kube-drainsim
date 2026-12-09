@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 분석 단위 테스트 | 주어진 Pod와 PDB 상태의 매칭, 판단 근거, `undetermined` 처리 | 필요 없음 |
 | 출력 테스트 | 터미널과 JSON 출력, 오류 처리 | 필요 없음 |
+| CLI 연결 테스트 | 인자 처리, 조회와 분석 및 출력 연결, 오류 반환 | 필요 없음 |
 | 조회 코드 테스트 | API 요청과 응답 처리, 주입한 오류에 대한 동작 | fake client로 일부 확인 |
 | 실제 동작 비교 | PDB, eviction, drain의 실제 결과와 분석의 일치 | 필요 |
 
@@ -18,7 +19,7 @@
 ## 예시 데이터와 fake client
 
 `go test ./internal/analyze`는 PDB 상태의 세대 갱신 지연, 음수 예산,
-`disruptedPods` 2,000개·2,001개 경계와 `DisruptionAllowed`의 `SyncFailed`를 검증합니다.
+`disruptedPods` 2,000개와 2,001개의 경계, `DisruptionAllowed`의 `SyncFailed`를 검증합니다.
 eviction 승인 직후의 예산 선차감에 따른 수치 차이만으로는 오류로 분류하지 않습니다.
 예산 판단은 원래 `disruptionsAllowed`가 0이면 `desiredHealthy`와 `expectedPods`를 비교해
 `blocked`와 `no-budget`을 구분하고, 양수이면 같은 PDB를 공유하는 Pod가 남은 예산을 나눠 쓰며
@@ -44,7 +45,19 @@ PDB가 없는 경우는 빈 결과로 성공하며, 실제 API 서버의 권한 
 
 - 예시 데이터는 해당 테스트 패키지의 `testdata/`에 둡니다. 판단에 쓰는 필드와 상태만 넣고, 어떤 상황인지 테스트 이름이나 주석으로 밝힙니다.
 - PDB 상태(`disruptionsAllowed`, `currentHealthy` 등)를 직접 적었다면 그 값은 컨트롤러가 계산한 결과가 아니라 테스트의 전제입니다.
-- `client-go`의 fake client는 API 서버의 기본값 적용, 검증, 컨트롤러 동작을 흉내 내지 않습니다. fake client로는 매칭과 판단 로직까지만 확인하고, 실제 PDB와 drain 동작은 kind에서 확인합니다.
+- `client-go`의 fake client는 API 서버의 기본값 적용, 검증, 컨트롤러 동작을 흉내 내지 않습니다. fake client로는 요청과 응답 처리, 오류 전달 및 메모리 내 분석 연결을 확인하고, 실제 PDB와 drain 동작은 kind에서 확인합니다.
+
+## CLI와 출력
+
+```sh
+go test ./cmd/kubectl-drainsim ./internal/output
+```
+
+CLI 연결 테스트는 Kubernetes fake client와 출력 버퍼를 주입해 `run`의 반환값과 요청을 확인합니다. 기본 표와 JSON에 실제 분석 결과가 담기는지, `--kubeconfig`와 `--context`가 전달되는지, 조회에는 `get`과 `list`만 사용하는지 검증합니다. 잘못된 인자나 출력 형식 및 도움말 요청은 클라이언트를 만들지 않는지 확인합니다. Node NotFound와 PDB 조회 거절 시 결과를 출력하지 않고 오류를 반환하며, 존재하는 빈 노드는 `pods: []`로 성공하는지도 확인합니다.
+
+출력 테스트는 표의 머리글과 입력 순서, JSON의 필드와 Pod 순서 및 빈 Pod와 PDB 배열을 확인합니다. 판단 이유의 따옴표와 줄바꿈을 보존하는지, 출력 대상의 쓰기 오류를 반환하는지도 검증합니다. JSON은 역직렬화한 값뿐 아니라 원문 출력에도 `>=`와 `<` 비교 연산자가 그대로 표시되는지 확인합니다.
+
+이 테스트는 실제 kubeconfig 인증이나 API 서버의 권한 검사, kubectl의 플러그인 탐색 또는 프로세스 종료 코드를 검증하지 않습니다. 실제 클러스터에서의 조회와 분석 및 drain 결과 비교는 아래 kind 절차로 확인합니다.
 
 ## 실제 동작 비교
 

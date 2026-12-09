@@ -9,6 +9,7 @@ PDB 때문에 drain이 막히는 사례를 kind 클러스터에서 재현하고,
 - Linux 컨테이너를 실행할 수 있는 Docker 엔진을 켭니다. Windows에서는 사용할 터미널에서 Docker에 접근할 수 있어야 합니다. PowerShell과 WSL 터미널을 중간에 바꾸지 않습니다.
 - [kind 설치 안내](https://kind.sigs.k8s.io/docs/user/quick-start/#installation)에 따라 kind를 준비합니다.
 - kubectl을 준비합니다. [버전 호환 정책](https://kubernetes.io/releases/version-skew-policy/#kubectl)에 따라 API 서버와 한 minor 버전 이내로 맞춥니다.
+- [README의 빌드와 실행](../README.md#빌드와-실행)에 따라 `kubectl-drainsim`을 빌드하고 PATH에 등록합니다.
 
 이 예시의 재현 기준은 kind `v0.33.0`, Kubernetes `v1.34.11`, kubectl `v1.34.x`입니다. [kind 공식 릴리스](https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0)에 게시된 node image의 digest를 [kind.yaml](examples/kind.yaml)에 고정했습니다. drainsim이 지원하는 버전 범위와는 별개입니다.
 
@@ -61,6 +62,17 @@ kubectl --kubeconfig "$drainsimKubeconfig" --context kind-drainsim-local -n drai
 ```
 
 PDB의 `metadata.generation`과 `status.observedGeneration`이 같고, `currentHealthy: 1`, `desiredHealthy: 1`, `expectedPods: 1`, `disruptionsAllowed: 0`인지 확인합니다. 아직 반영되지 않았다면 조회를 반복합니다. [PDB API 설명](https://kubernetes.io/docs/reference/kubernetes-api/policy/pod-disruption-budget-v1/)에 따라 generation이 일치해야 상태를 유효한 근거로 사용합니다.
+
+## drainsim 결과 확인
+
+실제 drain 전에 같은 전용 kubeconfig와 컨텍스트로 표와 JSON 출력을 확인합니다. 아래 명령은 Bash와 PowerShell에서 동일합니다.
+
+```sh
+kubectl drainsim drainsim-local-worker --kubeconfig "$drainsimKubeconfig" --context kind-drainsim-local
+kubectl drainsim drainsim-local-worker --kubeconfig "$drainsimKubeconfig" --context kind-drainsim-local -o json
+```
+
+`drainsim-lab`의 `pdb-demo` Deployment가 관리하는 Pod가 `blocked`인지 확인하고, 관련 PDB 이름과 `disruptionsAllowed=0`인 판단 근거를 기록합니다. 두 명령의 정상 종료 코드는 0입니다. drainsim은 조회만 하며, 다음 단계에서 실제 drain 결과와 비교합니다.
 
 ## drain 차단 확인
 
