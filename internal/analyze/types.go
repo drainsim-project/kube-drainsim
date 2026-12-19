@@ -32,6 +32,14 @@ const (
 	Undetermined Result = "undetermined"
 )
 
+// DrainOptions는 분석할 kubectl drain의 옵션입니다. --ignore-daemonsets는 항상 켜진 것으로 봅니다.
+type DrainOptions struct {
+	// Force는 컨트롤러가 없거나 소유자 DaemonSet이 삭제된 Pod도 다음 검사로 넘깁니다.
+	Force bool
+	// DeleteEmptyDirData는 emptyDir 데이터 삭제를 허용합니다. drainsim CLI의 기본값은 true입니다.
+	DeleteEmptyDirData bool
+}
+
 // Snapshot은 노드 하나의 Pod eviction 가능 여부를 분석하기 위한 입력 데이터입니다.
 // 대상 노드 이름과 조회한 Pod, PDB 및 DaemonSet 목록을 묶어서 Analyze에 전달합니다.
 type Snapshot struct {

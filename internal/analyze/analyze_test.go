@@ -204,7 +204,7 @@ func TestAnalyze(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Analyze(tt.snapshot)
+			got := Analyze(tt.snapshot, DrainOptions{DeleteEmptyDirData: true})
 			// Pod가 없을 때 nil과 빈 슬라이스를 모두 결과 0개로 인정합니다.
 			if len(got) != len(tt.want) {
 				t.Fatalf("len(Analyze()) = %d, want %d: %#v", len(got), len(tt.want), got)
@@ -282,7 +282,8 @@ func TestAnalyzePDBStatus(t *testing.T) {
 					pdb.Status.DisruptedPods[fmt.Sprintf("web-%d", i)] = metav1.Unix(0, 0)
 				}
 			}
-			got := Analyze(Snapshot{Pods: []corev1.Pod{pod}, PDBs: []policyv1.PodDisruptionBudget{pdb}})
+			snapshot := Snapshot{Pods: []corev1.Pod{pod}, PDBs: []policyv1.PodDisruptionBudget{pdb}}
+			got := Analyze(snapshot, DrainOptions{DeleteEmptyDirData: true})
 			want := []Verdict{{Namespace: "shop", Name: "web-1", Result: tt.wantResult,
 				PDBs: []string{"web-pdb"}, Reason: tt.wantReason}}
 			if !reflect.DeepEqual(got, want) {
@@ -470,12 +471,75 @@ func TestAnalyzeBudget(t *testing.T) {
 			before := copySnapshot(tt.snapshot)
 			// 남은 예산을 호출마다 새로 관리하는지 확인하려고 같은 Snapshot을 두 번 분석합니다.
 			for call := range 2 {
-				if got := Analyze(tt.snapshot); !reflect.DeepEqual(got, tt.want) {
+				if got := Analyze(tt.snapshot, DrainOptions{DeleteEmptyDirData: true}); !reflect.DeepEqual(got, tt.want) {
 					t.Errorf("Analyze() call %d = %#v, want %#v", call+1, got, tt.want)
 				}
 			}
 			if !reflect.DeepEqual(tt.snapshot, before) {
 				t.Error("Analyze() modified the input Snapshot")
+			}
+		})
+	}
+}
+
+func TestAnalyzeDrainOptions(t *testing.T) {
+	labels := map[string]string{"app": "web"}
+	ready := withReady(corev1.ConditionTrue)
+	replicaSet := withController("apps/v1", "ReplicaSet", "web")
+	web := newPod("shop", "web", replicaSet, withLabels(labels), ready)
+	debug := newPod("shop", "debug", withLabels(labels), ready)
+	cache := newPod("shop", "cache", replicaSet, withLabels(labels), ready)
+	cache.Spec.Volumes = []corev1.Volume{{VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+	pdb := newPDB("shop", "web-pdb", &metav1.LabelSelector{MatchLabels: labels})
+	pdb.Status = policyv1.PodDisruptionBudgetStatus{DisruptionsAllowed: 1, CurrentHealthy: 2, DesiredHealthy: 1, ExpectedPods: 2}
+
+	// 두 Pod 모두 Ready입니다. 이름순으로 web보다 앞선 Pod가 필터를 통과해야 예산을 먼저 씁니다.
+	const allowed = "PDB web-pdb: disruptionsAllowed=1"
+	webAllowed := Verdict{Namespace: "shop", Name: "web", Result: Evictable, PDBs: []string{"web-pdb"}, Reason: allowed}
+	tests := []struct {
+		name string
+		pod  corev1.Pod
+		opts DrainOptions
+		want []Verdict
+	}{
+		{
+			name: "Force가 꺼지면 컨트롤러 없는 Pod는 예산에서 제외",
+			pod:  debug, opts: DrainOptions{DeleteEmptyDirData: true},
+			want: []Verdict{
+				webAllowed,
+				{Namespace: "shop", Name: "debug", Result: NeedsFlag, Reason: "no controller (--force)"},
+			},
+		},
+		{
+			name: "Force로 통과한 Pod도 공유 예산 사용",
+			pod:  debug, opts: DrainOptions{Force: true, DeleteEmptyDirData: true},
+			want: []Verdict{
+				{Namespace: "shop", Name: "web", Result: NoBudget, PDBs: []string{"web-pdb"}, Reason: allowed + ", budget used by debug"},
+				{Namespace: "shop", Name: "debug", Result: Evictable, PDBs: []string{"web-pdb"}, Reason: allowed},
+			},
+		},
+		{
+			name: "Force만 켜면 emptyDir 사용 Pod는 예산에서 제외",
+			pod:  cache, opts: DrainOptions{Force: true},
+			want: []Verdict{
+				webAllowed,
+				{Namespace: "shop", Name: "cache", Result: NeedsFlag, Reason: "uses emptyDir (--delete-emptydir-data required)"},
+			},
+		},
+		{
+			name: "emptyDir 삭제를 허용하면 공유 예산 사용",
+			pod:  cache, opts: DrainOptions{DeleteEmptyDirData: true},
+			want: []Verdict{
+				{Namespace: "shop", Name: "web", Result: NoBudget, PDBs: []string{"web-pdb"}, Reason: allowed + ", budget used by cache"},
+				{Namespace: "shop", Name: "cache", Result: Evictable, PDBs: []string{"web-pdb"}, Reason: allowed},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			snapshot := Snapshot{Pods: []corev1.Pod{web, tt.pod}, PDBs: []policyv1.PodDisruptionBudget{pdb}}
+			if got := Analyze(snapshot, tt.opts); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Analyze() = %#v, want %#v", got, tt.want)
 			}
 		})
 	}
