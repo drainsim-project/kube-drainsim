@@ -29,6 +29,11 @@ eviction 승인 직후의 예산 선차감에 따른 수치 차이만으로는 �
 유지하며, 같은 Snapshot을 다시 분석해도 결과가 같고 입력이 바뀌지 않는지도 확인합니다.
 이 테스트는 메모리 내 입력을 사용하며 실제 PDB 컨트롤러 갱신이나 eviction 동작을 검증하지 않습니다.
 
+emptyDir 필터 단위 테스트는 `spec.volumes`의 선언 순서와 마운트 여부에 관계없이
+Memory 방식까지 감지하는지 확인합니다. 볼륨이 없거나 ConfigMap, Secret, PVC, hostPath만
+있으면 다음 검사로 넘깁니다. emptyDir이 있는 Running·Pending Pod는 `--delete-emptydir-data`가
+없을 때만 `needs-flag`로 판정하고, Succeeded·Failed Pod는 옵션과 관계없이 다음 검사로 넘깁니다.
+
 drain 필터는 kubectl v1.34.11을 기준으로 공통 도우미가 만든 Pod를 사용해 검증합니다.
 `filterDaemonSet`과 `filterUnreplicated`의 테이블 테스트는 Force가 꺼지면 컨트롤러가
 없거나 소유자 DaemonSet이 삭제된 Pod가 기존 이유로 `needs-flag`가 되고, 켜지면
