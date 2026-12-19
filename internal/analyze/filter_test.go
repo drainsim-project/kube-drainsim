@@ -1,6 +1,7 @@
 package analyze
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -144,5 +145,80 @@ func TestFilterPod(t *testing.T) {
 				t.Errorf("filterPod() verdict = %#v, want %#v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestForceFilters는 kubectl v1.34.11의 drain 필터를 기준으로 Force에 따른
+// 단계별 확정 여부를 확인합니다. 미확정은 eviction 허용 판정이 아닙니다.
+func TestForceFilters(t *testing.T) {
+	owner := appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "ops", Name: "agent"}}
+	tests := []struct {
+		name       string
+		pod        corev1.Pod
+		daemonSets []appsv1.DaemonSet
+		daemonSet  bool
+		result     Result
+		reason     string
+	}{
+		{
+			name: "컨트롤러 없음", pod: newPod("ops", "pod"),
+			result: NeedsFlag, reason: "no controller (--force)",
+		},
+		{
+			name: "controller 표시 없는 소유자", pod: newPod("ops", "pod", withOwner("apps/v1", "ReplicaSet", "agent")),
+			result: NeedsFlag, reason: "no controller (--force)",
+		},
+		{
+			name: "컨트롤러 있음", pod: newPod("ops", "pod", withController("apps/v1", "ReplicaSet", "agent")),
+		},
+		{
+			name: "DaemonSet 없음", pod: newPod("ops", "pod", withController("apps/v1", "DaemonSet", "agent")), daemonSet: true,
+			result: NeedsFlag, reason: "DaemonSet ops/agent not found (--force required)",
+		},
+		{
+			name: "DaemonSet 없음과 mirror 중복", pod: newPod("ops", "pod", withController("apps/v1", "DaemonSet", "agent"), withMirrorAnnotation()), daemonSet: true,
+			result: NeedsFlag, reason: "DaemonSet ops/agent not found (--force required)",
+		},
+		{
+			name: "다른 namespace의 DaemonSet", pod: newPod("other", "pod", withController("apps/v1", "DaemonSet", "agent")), daemonSet: true,
+			daemonSets: []appsv1.DaemonSet{owner}, result: NeedsFlag, reason: "DaemonSet other/agent not found (--force required)",
+		},
+		{
+			name: "다른 이름의 DaemonSet", pod: newPod("ops", "pod", withController("apps/v1", "DaemonSet", "other")), daemonSet: true,
+			daemonSets: []appsv1.DaemonSet{owner}, result: NeedsFlag, reason: "DaemonSet ops/other not found (--force required)",
+		},
+		{
+			name: "DaemonSet 있음", pod: newPod("ops", "pod", withController("apps/v1", "DaemonSet", "agent")), daemonSet: true,
+			daemonSets: []appsv1.DaemonSet{owner}, result: Skipped, reason: "DaemonSet (--ignore-daemonsets)",
+		},
+		{
+			name: "다른 API 그룹의 DaemonSet", pod: newPod("ops", "pod", withController("custom/v1", "DaemonSet", "agent")), daemonSet: true,
+			daemonSets: []appsv1.DaemonSet{owner},
+		},
+	}
+	for _, phase := range []corev1.PodPhase{corev1.PodRunning, corev1.PodSucceeded, corev1.PodFailed} {
+		for _, force := range []bool{false, true} {
+			for _, tt := range tests {
+				t.Run(fmt.Sprintf("%s/%s/force=%t", tt.name, phase, force), func(t *testing.T) {
+					pod := tt.pod.DeepCopy()
+					withPhase(phase)(pod)
+					var got Verdict
+					var done bool
+					if tt.daemonSet {
+						got, done = filterDaemonSet(*pod, Snapshot{DaemonSets: tt.daemonSets}, force)
+					} else {
+						got, done = filterUnreplicated(*pod, force)
+					}
+					want := Verdict{}
+					wantDone := phase == corev1.PodRunning && (tt.result == Skipped || (tt.result == NeedsFlag && !force))
+					if wantDone {
+						want = Verdict{Namespace: pod.Namespace, Name: pod.Name, Result: tt.result, Reason: tt.reason}
+					}
+					if done != wantDone || !reflect.DeepEqual(got, want) {
+						t.Errorf("filter(force=%t) = (%#v, %t), want (%#v, %t)", force, got, done, want, wantDone)
+					}
+				})
+			}
+		}
 	}
 }
