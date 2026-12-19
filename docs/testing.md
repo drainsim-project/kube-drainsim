@@ -29,6 +29,19 @@ eviction 승인 직후의 예산 선차감에 따른 수치 차이만으로는 �
 유지하며, 같은 Snapshot을 다시 분석해도 결과가 같고 입력이 바뀌지 않는지도 확인합니다.
 이 테스트는 메모리 내 입력을 사용하며 실제 PDB 컨트롤러 갱신이나 eviction 동작을 검증하지 않습니다.
 
+drain 필터는 kubectl v1.34.11을 기준으로 공통 도우미가 만든 Pod를 사용해 검증합니다.
+`filterDaemonSet`과 `filterUnreplicated`의 테이블 테스트는 Force가 꺼지면 컨트롤러가
+없거나 소유자 DaemonSet이 삭제된 Pod가 기존 이유로 `needs-flag`가 되고, 켜지면
+빈 판정과 `done=false`를 반환하여 다음 검사로 넘어가는지 확인합니다.
+Controller 표시 없는 소유자 참조, DaemonSet의 namespace와 이름 및 API 그룹,
+Succeeded와 Failed 상태도 확인합니다. 존재하는 DaemonSet의 Pod는 Force와 관계없이
+`skipped`이며, 삭제된 DaemonSet과 mirror 조건이 겹쳐도 Force로 DaemonSet 검사를
+통과한 결과를 `evictable`로 확정하지 않는지 검증합니다.
+기존 `filterPod`와 Analyze 테스트는 mirror Pod의 건너뛰기, 필터 순서와 판정 이유를
+검증합니다. CLI 옵션 연결(#32) 전까지 `filterPod`는 두 필터에 `false`를 전달하므로
+기존 분석 결과를 유지합니다. 실제 Force 옵션 전달과 PDB 예산 배분 연결 및 emptyDir
+검사(#31)는 이 검증 범위에 포함하지 않습니다.
+
 `internal/collect.Pods`는 대상 노드의 Pod 전체와 종료되지 않은 Pod의 소유자 DaemonSet을
 조회해 `analyze.Snapshot`을 반환합니다. PDB 조회는 포함하지 않으므로 PDB 분석 전에
 별도로 채워야 합니다. DaemonSet이 NotFound여도 Pod는 유지하며, 다른 조회 오류는
