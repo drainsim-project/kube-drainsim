@@ -34,11 +34,14 @@ func run(ctx context.Context, args []string, stdout io.Writer, makeClient client
 	kubeconfig := flags.String("kubeconfig", "", "Path to the kubeconfig file")
 	contextName := flags.String("context", "", "Kubeconfig context to use")
 	format := flags.StringP("output", "o", "table", "Output format (table or json)")
+	var opts analyze.DrainOptions
+	flags.BoolVar(&opts.Force, "force", false, "Consider pods with no controller or a missing DaemonSet for eviction (default false)")
+	flags.BoolVar(&opts.DeleteEmptyDirData, "delete-emptydir-data", true, "Assume deletion of emptyDir data is allowed")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			_, err := fmt.Fprintf(stdout, "Usage: kubectl drainsim <node> [flags]\n\n"+
-				"Analyze a node without changing the cluster. Assumes --ignore-daemonsets and\n"+
-				"--delete-emptydir-data are enabled and --force is disabled.\n\nFlags:\n%s", flags.FlagUsages())
+				"Analyze a node without changing the cluster. Assumes --ignore-daemonsets is enabled.\n"+
+				"Use --delete-emptydir-data=false to match the kubectl drain default.\n\nFlags:\n%s", flags.FlagUsages())
 			return err
 		}
 		return err
@@ -63,7 +66,7 @@ func run(ctx context.Context, args []string, stdout io.Writer, makeClient client
 		return err
 	}
 
-	verdicts := analyze.Analyze(snapshot)
+	verdicts := analyze.Analyze(snapshot, opts)
 	if *format == "json" {
 		err = output.JSON(stdout, snapshot.NodeName, verdicts)
 	} else {

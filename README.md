@@ -35,11 +35,17 @@ $env:PATH = "$drainsimBin;$env:PATH"
 kubectl drainsim worker-1
 kubectl drainsim worker-1 -o json
 kubectl drainsim worker-1 --kubeconfig ./kubeconfig --context my-context
+kubectl drainsim worker-1 --force
+kubectl drainsim --force worker-1 --delete-emptydir-data=false -o json
 ```
 
 기본 출력은 표이며 `-o json`으로 JSON을 선택합니다. `--kubeconfig`와 `--context`는 `drainsim` 뒤에 쓰며, 노드 이름 뒤에도 둘 수 있습니다. 생략하면 기존 kubeconfig 선택 규칙(`KUBECONFIG` 또는 기본 `~/.kube/config`)과 현재 context를 사용합니다.
 
-분석 기준은 `kubectl drain`의 `--ignore-daemonsets --delete-emptydir-data` 사용, `--force` 미사용으로 고정되어 있습니다. drainsim은 실제 drain이나 cordon을 실행하지 않습니다.
+drainsim은 클러스터를 조회만 합니다. 실제 drain에 사용할 조건에 맞춰 노드 이름 앞이나 뒤에 `--force`와 `--delete-emptydir-data`를 지정할 수 있습니다.
+
+- `--force`의 기본값은 `false`입니다. 켜면 컨트롤러가 없거나 소유자 DaemonSet이 삭제된 Pod도 나머지 필터와 PDB 규칙에 따라 분석합니다.
+- `--delete-emptydir-data`의 기본값은 drainsim에서 `true`, `kubectl drain`에서 `false`입니다. 실제 drain에 이 옵션을 붙이지 않을 때는 `kubectl drainsim worker-1 --delete-emptydir-data=false`로 분석합니다.
+- `--ignore-daemonsets`는 항상 켠 상태로 분석합니다. drainsim은 이 옵션을 입력으로 받지 않습니다.
 
 분석 결과는 표준 출력에 씁니다. `blocked` 같은 판정도 정상 분석 결과이므로 조회와 출력이 완료되면 종료 코드는 0입니다. 설정, 조회 또는 출력 오류는 표준 오류에 쓰고 0이 아닌 종료 코드로 끝납니다.
 

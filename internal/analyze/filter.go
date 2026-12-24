@@ -6,16 +6,18 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func filterPod(pod corev1.Pod, s Snapshot) (Verdict, bool) {
-	// kubectl처럼 DaemonSet, mirror Pod, 컨트롤러 없음 순서로 검사합니다.
-	// drain 옵션은 CLI 연결 전까지 기존 기본값을 유지합니다.
-	if v, done := filterDaemonSet(pod, s, false); done {
+func filterPod(pod corev1.Pod, s Snapshot, opts DrainOptions) (Verdict, bool) {
+	// kubectl과 같은 순서로 검사해 여러 조건이 겹치면 먼저 확정된 이유를 표시합니다.
+	if v, done := filterDaemonSet(pod, s, opts.Force); done {
 		return v, true
 	}
 	if _, mirror := pod.Annotations[corev1.MirrorPodAnnotationKey]; mirror {
 		return Verdict{Namespace: pod.Namespace, Name: pod.Name, Result: Skipped, Reason: "mirror Pod"}, true
 	}
-	return filterUnreplicated(pod, false)
+	if v, done := filterEmptyDir(pod, opts.DeleteEmptyDirData); done {
+		return v, true
+	}
+	return filterUnreplicated(pod, opts.Force)
 }
 
 func filterDaemonSet(pod corev1.Pod, s Snapshot, force bool) (Verdict, bool) {

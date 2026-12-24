@@ -20,35 +20,41 @@ import (
 	ktesting "k8s.io/client-go/testing"
 )
 
+func runReadOnly(t *testing.T, client *fake.Clientset, args []string) []byte {
+	t.Helper()
+	args = append(args, "--kubeconfig", "test-config", "--context", "test-context")
+	var stdout bytes.Buffer
+	err := run(context.Background(), args, &stdout, func(kubeconfig, contextName string) (kubernetes.Interface, error) {
+		if kubeconfig != "test-config" || contextName != "test-context" {
+			t.Fatalf("got kubeconfig %q and context %q", kubeconfig, contextName)
+		}
+		return client, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range client.Actions() {
+		if verb := action.GetVerb(); verb != "get" && verb != "list" {
+			t.Fatalf("unexpected API request: %#v", action)
+		}
+	}
+	return stdout.Bytes()
+}
+
 func TestRunFormats(t *testing.T) {
 	const reason = "PDB web-pdb: disruptionsAllowed=0, desiredHealthy=1 >= expectedPods=1"
 	for _, format := range []string{"table", "json"} {
 		t.Run(format, func(t *testing.T) {
-			client := blockedClient()
-			args := []string{"worker-1", "--kubeconfig", "test-config", "--context", "test-context"}
+			args := []string{"worker-1"}
 			if format == "json" {
 				args = append(args, "-o", "json")
 			}
-			var stdout bytes.Buffer
-			err := run(context.Background(), args, &stdout, func(kubeconfig, contextName string) (kubernetes.Interface, error) {
-				if kubeconfig != "test-config" || contextName != "test-context" {
-					t.Fatalf("got kubeconfig %q and context %q", kubeconfig, contextName)
-				}
-				return client, nil
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, action := range client.Actions() {
-				if verb := action.GetVerb(); verb != "get" && verb != "list" {
-					t.Fatalf("unexpected API request: %#v", action)
-				}
-			}
+			stdout := runReadOnly(t, blockedClient(), args)
 			if format == "table" {
-				lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+				lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
 				if len(lines) != 2 || strings.Join(strings.Fields(lines[0]), " ") != "NAMESPACE POD RESULT REASON" ||
 					strings.Join(strings.Fields(lines[1]), " ") != "shop web-1 blocked "+reason {
-					t.Fatalf("unexpected table: %q", stdout.String())
+					t.Fatalf("unexpected table: %q", stdout)
 				}
 				return
 			}
@@ -62,16 +68,80 @@ func TestRunFormats(t *testing.T) {
 					Reason    string   `json:"reason"`
 				} `json:"pods"`
 			}
-			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
-				t.Fatalf("invalid JSON %q: %v", stdout.String(), err)
+			if err := json.Unmarshal(stdout, &report); err != nil {
+				t.Fatalf("invalid JSON %q: %v", stdout, err)
 			}
 			if report.Node != "worker-1" || len(report.Pods) != 1 {
-				t.Fatalf("unexpected report: %s", stdout.String())
+				t.Fatalf("unexpected report: %s", stdout)
 			}
 			pod := report.Pods[0]
 			if pod.Namespace != "shop" || pod.Name != "web-1" || pod.Result != "blocked" ||
 				len(pod.PDBs) != 1 || pod.PDBs[0] != "web-pdb" || pod.Reason != reason {
 				t.Fatalf("unexpected Pod result: %#v", pod)
+			}
+		})
+	}
+}
+
+func TestRunDrainOptions(t *testing.T) {
+	// 컨트롤러와 emptyDir 조건을 함께 두어 두 옵션의 기본값과 우선순위를 구분합니다.
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "debug"},
+		Spec: corev1.PodSpec{
+			NodeName: node.Name,
+			Volumes:  []corev1.Volume{{VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
+		},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	tests := []struct {
+		name   string
+		args   []string
+		result string
+		reason string
+	}{
+		{
+			name: "defaults", args: []string{"worker-1"},
+			result: "needs-flag", reason: "no controller (--force)",
+		},
+		{
+			name: "explicit defaults", args: []string{"--force=false", "worker-1", "--delete-emptydir-data=true"},
+			result: "needs-flag", reason: "no controller (--force)",
+		},
+		{
+			name: "force after node", args: []string{"worker-1", "--force"},
+			result: "evictable", reason: "no matching PDB",
+		},
+		{
+			name: "force before node", args: []string{"--force", "worker-1", "--delete-emptydir-data"},
+			result: "evictable", reason: "no matching PDB",
+		},
+		{
+			name: "keep emptyDir", args: []string{"worker-1", "--delete-emptydir-data=false"},
+			result: "needs-flag", reason: "uses emptyDir (--delete-emptydir-data required)",
+		},
+		{
+			name: "force and keep emptyDir", args: []string{"--delete-emptydir-data=false", "worker-1", "--force"},
+			result: "needs-flag", reason: "uses emptyDir (--delete-emptydir-data required)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := runReadOnly(t, fake.NewClientset(node, pod), tt.args)
+			want := "NAMESPACE POD RESULT REASON shop debug " + tt.result + " " + tt.reason
+			if got := strings.Join(strings.Fields(string(table)), " "); got != want {
+				t.Errorf("table = %q, want %q", got, want)
+			}
+
+			data := runReadOnly(t, fake.NewClientset(node, pod), append(tt.args, "-o", "json"))
+			var report struct {
+				Pods []struct{ Result, Reason string }
+			}
+			if err := json.Unmarshal(data, &report); err != nil {
+				t.Fatal(err)
+			}
+			if len(report.Pods) != 1 || report.Pods[0].Result != tt.result || report.Pods[0].Reason != tt.reason {
+				t.Errorf("unexpected JSON: %s", data)
 			}
 		})
 	}
@@ -87,7 +157,10 @@ func TestRunArgumentErrors(t *testing.T) {
 		{name: "empty node", args: []string{" "}, want: "expected one node name"},
 		{name: "extra node", args: []string{"worker-1", "worker-2"}, want: "expected one node name"},
 		{name: "invalid output", args: []string{"worker-1", "-o", "yaml"}, want: "unsupported output format"},
-		{name: "unknown option", args: []string{"worker-1", "--force"}, want: "unknown flag"},
+		{name: "unknown option", args: []string{"worker-1", "--unknown-flag"}, want: "unknown flag"},
+		{name: "fixed daemonset option", args: []string{"worker-1", "--ignore-daemonsets=false"}, want: "unknown flag"},
+		{name: "invalid force", args: []string{"worker-1", "--force=invalid"}, want: "--force"},
+		{name: "invalid delete-emptydir-data", args: []string{"--delete-emptydir-data=invalid", "worker-1"}, want: "--delete-emptydir-data"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -109,8 +182,16 @@ func TestRunHelp(t *testing.T) {
 		t.Fatal("help must not create a client")
 		return nil, nil
 	})
-	if err != nil || !strings.Contains(stdout.String(), "kubectl drainsim <node>") || !strings.Contains(stdout.String(), "--output") {
-		t.Fatalf("got help %q and error %v", stdout.String(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"kubectl drainsim <node>", "--output", "--ignore-daemonsets",
+		"--force", "(default false)", "--delete-emptydir-data=false", "(default true)", "kubectl drain default",
+	} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("help missing %q: %s", want, stdout.String())
+		}
 	}
 }
 

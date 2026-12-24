@@ -25,6 +25,8 @@ dry-run은 거절 여부만 알려 주고, 어떤 PDB의 어떤 값 때문에 �
 - 한 번에 노드 하나를 분석합니다.
 - 클러스터는 조회만 하고, drain, cordon, 설정 변경은 하지 않습니다.
 - kubectl 플러그인 `kubectl-drainsim`으로 만들어 `kubectl drainsim <node>`로 실행합니다.
+- 분석 옵션의 기본값은 `--force=false`, `--delete-emptydir-data=true`입니다. `kubectl drain`에서 `--delete-emptydir-data`의 기본값은 `false`이므로 실제 drain에서 이 옵션을 생략할 때는 drainsim에 `--delete-emptydir-data=false`를 지정합니다.
+- `--ignore-daemonsets`는 항상 켠 상태를 가정하며 입력으로 받지 않습니다.
 - 분석 시점의 상태로 지금 eviction이 허용되는지와 그 근거만 판단합니다. 예산이 언제 회복될지, drain이 최종적으로 성공할지는 판단하지 않습니다.
 - 결과는 기본으로 터미널 표에 출력하고, `-o json`을 지정하면 JSON으로 출력합니다.
 
@@ -37,16 +39,17 @@ dry-run은 거절 여부만 알려 주고, 어떤 PDB의 어떤 값 때문에 �
 
 ### drain이 건너뛰거나 시작하지 않는 Pod
 
-`kubectl drain`은 노드의 Pod를 표의 순서대로 거릅니다.
+drainsim은 `kubectl drain`과 같은 순서로 Pod를 거릅니다. 아래 조건 중 처음으로 일치하는 행에서 판정을 확정합니다. 어느 조건에도 해당하지 않으면 eviction 규칙을 적용합니다.
 
-| Pod | `kubectl drain` 동작 | 결과 |
-| --- | --- | --- |
-| DaemonSet이 관리 | `--ignore-daemonsets`가 없으면 중단, 있으면 건너뜀 | `needs-flag` / `skipped` |
-| mirror Pod(static Pod) | 항상 건너뜀 | `skipped` |
-| emptyDir 사용 | `--delete-emptydir-data`가 없으면 중단, 있으면 퇴거 | `needs-flag` / eviction 규칙 |
-| 컨트롤러가 없음 | `--force`가 없으면 중단, 있으면 퇴거 | `needs-flag` / eviction 규칙 |
+| 조건 | 결과 |
+| --- | --- |
+| 소유자 DaemonSet이 존재함 | `skipped` |
+| 소유자 DaemonSet이 삭제되었고 `--force=false` | `needs-flag` |
+| mirror Pod(static Pod) | `skipped` |
+| emptyDir을 사용하고 `--delete-emptydir-data=false` | `needs-flag` |
+| 컨트롤러가 없고 `--force=false` | `needs-flag` |
 
-`Succeeded`나 `Failed` 상태의 Pod는 DaemonSet, emptyDir, 컨트롤러 검사를 거치지 않고 퇴거 대상이 됩니다. DaemonSet이 이미 삭제된 Pod는 `--force`가 있어야 퇴거되고, 없으면 drain이 중단됩니다.
+`Succeeded`나 `Failed` 상태의 Pod는 DaemonSet, emptyDir, 컨트롤러 검사를 건너뛰고 mirror Pod 여부만 확인합니다. `Pending` 상태의 Pod는 PDB 검사에 앞서 위 필터를 거칩니다.
 
 ### eviction과 PDB
 
@@ -63,7 +66,11 @@ dry-run은 거절 여부만 알려 주고, 어떤 PDB의 어떤 값 때문에 �
 7. 위 검사를 통과하고 `disruptionsAllowed`가 0이면 API가 429로 거절합니다.
    - `desiredHealthy`가 `expectedPods` 이상이면 Pod가 `expectedPods`만큼 정상이어도 예산이 0입니다. → `blocked`
    - 그렇지 않으면 현재 예산이 부족한 상태입니다. → `no-budget`
-8. `disruptionsAllowed`가 1 이상이면 eviction마다 1씩 줄어듭니다. 같은 PDB에 묶인 노드의 Pod 중 `disruptionsAllowed`개까지는 → `evictable`, 나머지는 → `no-budget`. 앞선 규칙에서 결과가 정해진 Pod는 예산을 쓰지 않습니다. `needs-flag`로 분류한 Pod도 예산 배분에 넣지 않으므로, 안내한 옵션을 붙여 drain하면 그 Pod가 같은 PDB의 예산을 함께 써서 `evictable`로 판단한 Pod가 거절될 수 있습니다. `kubectl drain`은 Pod마다 eviction을 동시에 요청하므로 어느 Pod가 먼저 예산을 쓸지는 정해져 있지 않습니다. drainsim은 입력 순서와 관계없이 같은 결과를 내도록 Pod의 네임스페이스와 이름순으로 예산을 배분하고, 결과는 입력한 Pod 순서대로 반환합니다. 이 배분 순서는 실제 eviction 순서를 보장하지 않습니다.
+8. `disruptionsAllowed`가 1 이상이면 eviction마다 1씩 줄어듭니다. 같은 PDB에 묶인 노드의 Pod 중 `disruptionsAllowed`개까지는 → `evictable`, 나머지는 → `no-budget`. 앞선 규칙에서 결과가 정해진 Pod는 예산을 쓰지 않습니다.
+
+실제 drain에 사용할 옵션을 바꿨다면 변경한 조건으로 `kubectl drainsim`을 다시 실행하세요. 예를 들어 컨트롤러가 없는 Ready Pod는 기본 설정에서 `needs-flag`로 분류되어 예산 배분에서 빠집니다. `kubectl drain`에만 `--force`를 추가하면 이 Pod가 같은 PDB의 남은 예산을 먼저 써서 `evictable`로 판단했던 다른 Pod의 퇴거 요청이 거절될 수 있습니다.
+
+`kubectl drain`은 Pod마다 eviction을 동시에 요청하므로 어느 Pod가 먼저 예산을 쓸지는 정해져 있지 않습니다. drainsim은 입력 순서와 관계없이 같은 결과를 내도록 Pod의 네임스페이스와 이름순으로 예산을 배분하고, 결과는 입력한 Pod 순서대로 반환합니다. 이 배분 순서는 실제 eviction 순서를 보장하지 않습니다.
 
 정상 동기화 시 PDB 컨트롤러는 예산을 `currentHealthy - desiredHealthy`로 계산하고, 계산 결과가 0 이하이거나 `expectedPods`가 0 이하이면 0으로 둡니다. 동기화 실패 때도 예산을 0으로 두므로 숫자만으로 원인을 판단하지 않습니다. 또한 `disruptedPods`에 기록된 기존 Ready Pod는 일시적으로 `currentHealthy`에서 제외됩니다. 삭제되지 않은 Pod의 기록이 만료되면 새 Pod 생성이나 Ready 전환 없이도 다시 계산에 포함되어 예산이 회복될 수 있습니다.
 
@@ -124,7 +131,7 @@ batch        report-7xk2p      undetermined  PDB report: status.observedGenerati
 ## 열린 질문
 
 - server dry-run eviction을 보조 근거로 쓸지. 쓰려면 `pods/eviction` 생성 권한이 필요해서 조회 전용 원칙과 부딪힙니다.
-- `--ignore-daemonsets` 같은 drain 옵션을 drainsim도 입력으로 받아 같은 기준으로 거를지
+- `--ignore-daemonsets`를 끈 상태도 분석할 수 있도록 입력 옵션을 추가할지
 - JSON 필드 이름과 형식이 바뀔 때의 호환성 정책
 - 여러 노드 분석을 언제 범위에 넣을지
 

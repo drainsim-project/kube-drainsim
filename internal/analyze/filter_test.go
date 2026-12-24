@@ -136,13 +136,63 @@ func TestFilterPod(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, done := filterPod(tt.pod, Snapshot{DaemonSets: tt.daemonSets})
+			got, done := filterPod(tt.pod, Snapshot{DaemonSets: tt.daemonSets}, DrainOptions{DeleteEmptyDirData: true})
 			if done != tt.wantDone {
 				t.Errorf("filterPod() done = %t, want %t", done, tt.wantDone)
 			}
 			// 미확정 결과도 비교하여 다음 검사로 넘기는 경우를 evictable과 구분합니다.
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("filterPod() verdict = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFilterPodDrainOptions(t *testing.T) {
+	daemonSet := withController("apps/v1", "DaemonSet", "agent")
+	owner := appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "ops", Name: "agent"}}
+	tests := []struct {
+		name       string
+		pod        corev1.Pod
+		daemonSets []appsv1.DaemonSet
+		opts       DrainOptions
+		result     Result
+		reason     string
+	}{
+		{
+			name:   "두 옵션이 꺼지면 컨트롤러 유무보다 emptyDir 검사가 우선",
+			pod:    newPod("ops", "debug"),
+			result: NeedsFlag, reason: "uses emptyDir (--delete-emptydir-data required)",
+		},
+		{
+			name: "emptyDir을 허용해도 컨트롤러가 없으면 Force 필요",
+			pod:  newPod("ops", "debug"), opts: DrainOptions{DeleteEmptyDirData: true},
+			result: NeedsFlag, reason: "no controller (--force)",
+		},
+		{
+			name: "삭제된 DaemonSet을 Force로 통과해도 mirror 검사가 emptyDir보다 우선",
+			pod:  newPod("ops", "mirror", daemonSet, withMirrorAnnotation()), opts: DrainOptions{Force: true},
+			result: Skipped, reason: "mirror Pod",
+		},
+		{
+			name: "삭제된 DaemonSet을 Force로 통과하면 emptyDir 검사 진행",
+			pod:  newPod("ops", "orphan", daemonSet), opts: DrainOptions{Force: true},
+			result: NeedsFlag, reason: "uses emptyDir (--delete-emptydir-data required)",
+		},
+		{
+			name: "소유자가 있는 DaemonSet Pod는 Force가 켜져도 emptyDir 검사 전에 건너뜀",
+			pod:  newPod("ops", "agent", daemonSet), daemonSets: []appsv1.DaemonSet{owner},
+			opts: DrainOptions{Force: true}, result: Skipped, reason: "DaemonSet (--ignore-daemonsets)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pod := tt.pod
+			pod.Spec.Volumes = []corev1.Volume{{VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+			got, done := filterPod(pod, Snapshot{DaemonSets: tt.daemonSets}, tt.opts)
+			want := Verdict{Namespace: pod.Namespace, Name: pod.Name, Result: tt.result, Reason: tt.reason}
+			if !done || !reflect.DeepEqual(got, want) {
+				t.Errorf("filterPod() = (%#v, %t), want (%#v, true)", got, done, want)
 			}
 		})
 	}
