@@ -136,7 +136,7 @@ func TestFilterPod(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, done := filterPod(tt.pod, Snapshot{DaemonSets: tt.daemonSets}, DrainOptions{DeleteEmptyDirData: true})
+			got, done := filterPod(tt.pod, Snapshot{DaemonSets: tt.daemonSets}, DrainOptions{IgnoreDaemonSets: true, DeleteEmptyDirData: true})
 			if done != tt.wantDone {
 				t.Errorf("filterPod() done = %t, want %t", done, tt.wantDone)
 			}
@@ -160,7 +160,7 @@ func TestFilterPodDrainOptions(t *testing.T) {
 		reason     string
 	}{
 		{
-			name:   "두 옵션이 꺼지면 컨트롤러 유무보다 emptyDir 검사가 우선",
+			name:   "옵션이 모두 꺼지면 컨트롤러 유무보다 emptyDir 검사가 우선",
 			pod:    newPod("ops", "debug"),
 			result: NeedsFlag, reason: "uses emptyDir (--delete-emptydir-data required)",
 		},
@@ -182,7 +182,18 @@ func TestFilterPodDrainOptions(t *testing.T) {
 		{
 			name: "소유자가 있는 DaemonSet Pod는 Force가 켜져도 emptyDir 검사 전에 건너뜀",
 			pod:  newPod("ops", "agent", daemonSet), daemonSets: []appsv1.DaemonSet{owner},
-			opts: DrainOptions{Force: true}, result: Skipped, reason: "DaemonSet (--ignore-daemonsets)",
+			opts: DrainOptions{IgnoreDaemonSets: true, Force: true}, result: Skipped, reason: "DaemonSet (--ignore-daemonsets)",
+		},
+		{
+			name: "IgnoreDaemonSets가 꺼지면 소유자가 있는 DaemonSet Pod는 emptyDir 검사 전에 확정",
+			pod:  newPod("ops", "agent", daemonSet), daemonSets: []appsv1.DaemonSet{owner},
+			result: NeedsFlag, reason: "managed by DaemonSet ops/agent (--ignore-daemonsets required)",
+		},
+		{
+			name: "IgnoreDaemonSets가 꺼지면 mirror 조건이 겹쳐도 DaemonSet 이유가 우선",
+			pod:  newPod("ops", "agent", daemonSet, withMirrorAnnotation()), daemonSets: []appsv1.DaemonSet{owner},
+			opts:   DrainOptions{Force: true, DeleteEmptyDirData: true},
+			result: NeedsFlag, reason: "managed by DaemonSet ops/agent (--ignore-daemonsets required)",
 		},
 	}
 	for _, tt := range tests {
@@ -198,8 +209,98 @@ func TestFilterPodDrainOptions(t *testing.T) {
 	}
 }
 
-// TestForceFilters는 kubectl v1.34.11의 drain 필터를 기준으로 Force에 따른
-// 단계별 확정 여부를 확인합니다. 미확정은 eviction 허용 판정이 아닙니다.
+// TestDaemonSetFilterOptions는 소유자 DaemonSet의 존재 여부와 Pod 상태마다 IgnoreDaemonSets와 Force의
+// 네 가지 조합을 확인합니다. 결과가 빈 값이면 판정을 확정하지 않고 다음 검사로 넘기는 경우입니다.
+func TestDaemonSetFilterOptions(t *testing.T) {
+	type outcome struct {
+		result Result
+		reason string
+	}
+	var (
+		next        outcome
+		skipped     = outcome{Skipped, "DaemonSet (--ignore-daemonsets)"}
+		needsIgnore = outcome{NeedsFlag, "managed by DaemonSet ops/agent (--ignore-daemonsets required)"}
+		needsForce  = outcome{NeedsFlag, "DaemonSet ops/agent not found (--force required)"}
+	)
+	daemonSet := withController("apps/v1", "DaemonSet", "agent")
+	owner := []appsv1.DaemonSet{{ObjectMeta: metav1.ObjectMeta{Namespace: "ops", Name: "agent"}}}
+	tests := []struct {
+		name       string
+		pod        corev1.Pod
+		daemonSets []appsv1.DaemonSet
+		// ignore와 noIgnore는 IgnoreDaemonSets가 켜진 경우와 꺼진 경우이고, Force는 접미사로 구분합니다.
+		ignore, ignoreForce, noIgnore, noIgnoreForce outcome
+	}{
+		{
+			name: "소유자가 있는 Running Pod", pod: newPod("ops", "pod", daemonSet), daemonSets: owner,
+			ignore: skipped, ignoreForce: skipped, noIgnore: needsIgnore, noIgnoreForce: needsIgnore,
+		},
+		{
+			name: "소유자가 있는 Pending Pod", pod: newPod("ops", "pod", daemonSet, withPhase(corev1.PodPending)), daemonSets: owner,
+			ignore: skipped, ignoreForce: skipped, noIgnore: needsIgnore, noIgnoreForce: needsIgnore,
+		},
+		{
+			name: "소유자가 삭제된 Pod", pod: newPod("ops", "pod", daemonSet),
+			ignore: needsForce, ignoreForce: next, noIgnore: needsForce, noIgnoreForce: next,
+		},
+		{
+			name: "다른 namespace에만 동명 DaemonSet이 있는 Pod", pod: newPod("ops", "pod", daemonSet),
+			daemonSets: []appsv1.DaemonSet{{ObjectMeta: metav1.ObjectMeta{Namespace: "other", Name: "agent"}}},
+			ignore:     needsForce, ignoreForce: next, noIgnore: needsForce, noIgnoreForce: next,
+		},
+		{
+			name: "같은 namespace에 다른 이름의 DaemonSet만 있는 Pod", pod: newPod("ops", "pod", daemonSet),
+			daemonSets: []appsv1.DaemonSet{{ObjectMeta: metav1.ObjectMeta{Namespace: "ops", Name: "other"}}},
+			ignore:     needsForce, ignoreForce: next, noIgnore: needsForce, noIgnoreForce: next,
+		},
+		{
+			name: "다른 API 그룹의 DaemonSet Pod", pod: newPod("ops", "pod", withController("custom/v1", "DaemonSet", "agent")), daemonSets: owner,
+			ignore: next, ignoreForce: next, noIgnore: next, noIgnoreForce: next,
+		},
+		{
+			name: "소유자가 있는 Succeeded Pod", pod: newPod("ops", "pod", daemonSet, withPhase(corev1.PodSucceeded)), daemonSets: owner,
+			ignore: next, ignoreForce: next, noIgnore: next, noIgnoreForce: next,
+		},
+		{
+			name: "소유자가 있는 Failed Pod", pod: newPod("ops", "pod", daemonSet, withPhase(corev1.PodFailed)), daemonSets: owner,
+			ignore: next, ignoreForce: next, noIgnore: next, noIgnoreForce: next,
+		},
+		{
+			name: "동명 DaemonSet이 있는 ReplicaSet Pod", pod: newPod("ops", "pod", withController("apps/v1", "ReplicaSet", "agent")), daemonSets: owner,
+			ignore: next, ignoreForce: next, noIgnore: next, noIgnoreForce: next,
+		},
+		{
+			name: "컨트롤러 없는 Pod", pod: newPod("ops", "pod"), daemonSets: owner,
+			ignore: next, ignoreForce: next, noIgnore: next, noIgnoreForce: next,
+		},
+	}
+	for _, tt := range tests {
+		for _, c := range []struct {
+			opts DrainOptions
+			want outcome
+		}{
+			{DrainOptions{IgnoreDaemonSets: true}, tt.ignore},
+			{DrainOptions{IgnoreDaemonSets: true, Force: true}, tt.ignoreForce},
+			{DrainOptions{}, tt.noIgnore},
+			{DrainOptions{Force: true}, tt.noIgnoreForce},
+		} {
+			t.Run(fmt.Sprintf("%s/ignore=%t/force=%t", tt.name, c.opts.IgnoreDaemonSets, c.opts.Force), func(t *testing.T) {
+				var want Verdict
+				wantDone := c.want != next
+				if wantDone {
+					want = Verdict{Namespace: "ops", Name: "pod", Result: c.want.result, Reason: c.want.reason}
+				}
+				got, done := filterDaemonSet(tt.pod, Snapshot{DaemonSets: tt.daemonSets}, c.opts)
+				if done != wantDone || !reflect.DeepEqual(got, want) {
+					t.Errorf("filterDaemonSet() = (%#v, %t), want (%#v, %t)", got, done, want, wantDone)
+				}
+			})
+		}
+	}
+}
+
+// TestForceFilters는 --ignore-daemonsets를 사용하는 조건에서 kubectl v1.34.11의 drain 필터를 기준으로
+// Force에 따른 단계별 확정 여부를 확인합니다. 미확정은 eviction 허용 판정이 아닙니다.
 func TestForceFilters(t *testing.T) {
 	owner := appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "ops", Name: "agent"}}
 	tests := []struct {
@@ -255,7 +356,7 @@ func TestForceFilters(t *testing.T) {
 					var got Verdict
 					var done bool
 					if tt.daemonSet {
-						got, done = filterDaemonSet(*pod, Snapshot{DaemonSets: tt.daemonSets}, force)
+						got, done = filterDaemonSet(*pod, Snapshot{DaemonSets: tt.daemonSets}, DrainOptions{IgnoreDaemonSets: true, Force: force})
 					} else {
 						got, done = filterUnreplicated(*pod, force)
 					}
