@@ -36,12 +36,13 @@ func run(ctx context.Context, args []string, stdout io.Writer, makeClient client
 	format := flags.StringP("output", "o", "table", "Output format (table or json)")
 	var opts analyze.DrainOptions
 	flags.BoolVar(&opts.Force, "force", false, "Consider pods with no controller or a missing DaemonSet for eviction (default false)")
+	flags.BoolVar(&opts.IgnoreDaemonSets, "ignore-daemonsets", true, "Skip pods managed by an existing DaemonSet")
 	flags.BoolVar(&opts.DeleteEmptyDirData, "delete-emptydir-data", true, "Assume deletion of emptyDir data is allowed")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			_, err := fmt.Fprintf(stdout, "Usage: kubectl drainsim <node> [flags]\n\n"+
-				"Analyze a node without changing the cluster. Assumes --ignore-daemonsets is enabled.\n"+
-				"Use --delete-emptydir-data=false to match the kubectl drain default.\n\nFlags:\n%s", flags.FlagUsages())
+				"Analyze a node without changing the cluster.\n"+
+				"Use --ignore-daemonsets=false --delete-emptydir-data=false to match the kubectl drain defaults.\n\nFlags:\n%s", flags.FlagUsages())
 			return err
 		}
 		return err
