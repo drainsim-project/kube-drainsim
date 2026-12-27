@@ -9,9 +9,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// budgetUsage는 Analyze 호출 한 번에서 PDB별로 예산을 사용한 Pod 이름을 사용한 순서대로 기록합니다.
-// PDB는 namespace와 이름으로 구분하고, 남은 예산은 원래 disruptionsAllowed에서 기록된 Pod 수를 뺀 값입니다.
-type budgetUsage map[types.NamespacedName][]string
+// budgetUsage는 Analyze 호출마다 PDB별로 예산 차감 순서와 새로 생긴 기록을 관리합니다.
+type budgetUsage map[types.NamespacedName]struct {
+	pods  []string
+	added map[string]struct{}
+}
 
 // checkBudget은 상태 검사를 통과해 disruptionsAllowed가 0 이상인 PDB로 Pod의 예산을 판단합니다.
 //
@@ -35,12 +37,26 @@ func checkBudget(pod corev1.Pod, pdb policyv1.PodDisruptionBudget, used budgetUs
 	}
 
 	key := types.NamespacedName{Namespace: pdb.Namespace, Name: pdb.Name}
-	if len(used[key]) >= int(allowed) {
-		v.Result = NoBudget
-		v.Reason = fmt.Sprintf("PDB %s: disruptionsAllowed=%d, budget used by %s", pdb.Name, allowed, strings.Join(used[key], ", "))
+	usage := used[key]
+	// eviction API는 남은 예산보다 disruptedPods 한도를 먼저 확인합니다.
+	if count := len(pdb.Status.DisruptedPods) + len(usage.added); count > maxDisruptedPods {
+		v.Result = Undetermined
+		v.Reason = "PDB " + pdb.Name + ": " + disruptedPodsReason(count)
 		return v
 	}
-	used[key] = append(used[key], pod.Name)
+	if len(usage.pods) >= int(allowed) {
+		v.Result = NoBudget
+		v.Reason = fmt.Sprintf("PDB %s: disruptionsAllowed=%d, budget used by %s", pdb.Name, allowed, strings.Join(usage.pods, ", "))
+		return v
+	}
+	usage.pods = append(usage.pods, pod.Name)
+	if _, exists := pdb.Status.DisruptedPods[pod.Name]; !exists {
+		if usage.added == nil {
+			usage.added = make(map[string]struct{})
+		}
+		usage.added[pod.Name] = struct{}{}
+	}
+	used[key] = usage
 	v.Result = Evictable
 	v.Reason = fmt.Sprintf("PDB %s: disruptionsAllowed=%d", pdb.Name, allowed)
 	return v

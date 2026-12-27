@@ -1,7 +1,6 @@
 package analyze
 
 import (
-	"fmt"
 	"reflect"
 	"testing"
 
@@ -28,7 +27,7 @@ func TestCheckPDBStatus(t *testing.T) {
 		{name: "disruptedPods 2001개는 판단 불가", disrupted: 2001,
 			wantReason: "PDB web-pdb: status.disruptedPods count=2001 > 2000"},
 		{name: "DisruptionAllowed의 SyncFailed는 판단 불가",
-			status: policyv1.PodDisruptionBudgetStatus{Conditions: []metav1.Condition{
+			status: policyv1.PodDisruptionBudgetStatus{DisruptionsAllowed: 1, Conditions: []metav1.Condition{
 				{Type: policyv1.DisruptionAllowedCondition, Status: metav1.ConditionFalse, Reason: policyv1.SyncFailedReason},
 			}},
 			wantReason: "PDB web-pdb: status.conditions[type=DisruptionAllowed].reason=SyncFailed"},
@@ -43,9 +42,18 @@ func TestCheckPDBStatus(t *testing.T) {
 		{name: "세대가 같고 예산 0이면 판단 보류", generation: 2,
 			status: policyv1.PodDisruptionBudgetStatus{ObservedGeneration: 2}},
 		{name: "관찰한 세대가 크면 세대 지연으로 분류하지 않음", generation: 2,
-			status: policyv1.PodDisruptionBudgetStatus{ObservedGeneration: 3, DisruptionsAllowed: 1}},
+			status: policyv1.PodDisruptionBudgetStatus{ObservedGeneration: 3, CurrentHealthy: 1, ExpectedPods: 1, DisruptionsAllowed: 1}},
+		{name: "정상 Pod 부족", status: policyv1.PodDisruptionBudgetStatus{CurrentHealthy: 1, DesiredHealthy: 2, ExpectedPods: 3, DisruptionsAllowed: 1},
+			wantReason: "PDB web-pdb: inconsistent status: disruptionsAllowed=1, currentHealthy=1, desiredHealthy=2, expectedPods=3"},
+		{name: "계산 가능한 예산 초과", status: policyv1.PodDisruptionBudgetStatus{CurrentHealthy: 3, DesiredHealthy: 2, ExpectedPods: 3, DisruptionsAllowed: 2},
+			wantReason: "PDB web-pdb: inconsistent status: disruptionsAllowed=2, currentHealthy=3, desiredHealthy=2, expectedPods=3"},
+		{name: "기대 Pod 없음", status: policyv1.PodDisruptionBudgetStatus{CurrentHealthy: 3, DesiredHealthy: 2, ExpectedPods: 0, DisruptionsAllowed: 1},
+			wantReason: "PDB web-pdb: inconsistent status: disruptionsAllowed=1, currentHealthy=3, desiredHealthy=2, expectedPods=0"},
+		{name: "정상 예산", status: policyv1.PodDisruptionBudgetStatus{CurrentHealthy: 3, DesiredHealthy: 2, ExpectedPods: 3, DisruptionsAllowed: 1}},
+		{name: "롤링 업데이트", status: policyv1.PodDisruptionBudgetStatus{CurrentHealthy: 3, DesiredHealthy: 2, ExpectedPods: 2, DisruptionsAllowed: 1}},
+		{name: "일부 예산 선차감", status: policyv1.PodDisruptionBudgetStatus{CurrentHealthy: 4, DesiredHealthy: 2, ExpectedPods: 4, DisruptionsAllowed: 1}},
 		{name: "예산 선차감으로 정상 수 차이와 달라도 통과",
-			status: policyv1.PodDisruptionBudgetStatus{CurrentHealthy: 3, DesiredHealthy: 2, DisruptionsAllowed: 0}, disrupted: 1},
+			status: policyv1.PodDisruptionBudgetStatus{CurrentHealthy: 3, DesiredHealthy: 2, ExpectedPods: 3, DisruptionsAllowed: 0}, disrupted: 1},
 		{name: "여러 이상이 겹치면 세대 검사 우선", generation: 2,
 			status: policyv1.PodDisruptionBudgetStatus{ObservedGeneration: 1, DisruptionsAllowed: -1}, disrupted: 2001,
 			wantReason: "PDB web-pdb: status.observedGeneration=1 < metadata.generation=2"},
@@ -60,10 +68,7 @@ func TestCheckPDBStatus(t *testing.T) {
 			pdb.Generation = tt.generation
 			pdb.Status = tt.status
 			if tt.disrupted > 0 {
-				pdb.Status.DisruptedPods = make(map[string]metav1.Time, tt.disrupted)
-				for i := 0; i < tt.disrupted; i++ {
-					pdb.Status.DisruptedPods[fmt.Sprintf("web-%d", i)] = metav1.Unix(0, 0)
-				}
+				pdb.Status.DisruptedPods = disruptedPods(tt.disrupted)
 			}
 			want := Verdict{}
 			wantDone := tt.wantReason != ""

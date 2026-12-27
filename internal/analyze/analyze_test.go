@@ -1,7 +1,6 @@
 package analyze
 
 import (
-	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -232,6 +231,9 @@ func TestAnalyzePDBStatus(t *testing.T) {
 		wantResult Result
 		wantReason string
 	}{
+		{name: "계산 가능한 예산을 초과하면 판단 불가", ready: corev1.ConditionTrue,
+			status:     policyv1.PodDisruptionBudgetStatus{CurrentHealthy: 1, DesiredHealthy: 2, ExpectedPods: 3, DisruptionsAllowed: 1},
+			wantResult: Undetermined, wantReason: "PDB web-pdb: inconsistent status: disruptionsAllowed=1, currentHealthy=1, desiredHealthy=2, expectedPods=3"},
 		{name: "갱신 전 세대는 상태 검사로 판단 불가", generation: 2,
 			status:     policyv1.PodDisruptionBudgetStatus{ObservedGeneration: 1},
 			wantResult: Undetermined, wantReason: "PDB web-pdb: status.observedGeneration=1 < metadata.generation=2"},
@@ -277,10 +279,7 @@ func TestAnalyzePDBStatus(t *testing.T) {
 			pdb.Spec.UnhealthyPodEvictionPolicy = tt.policy
 			pdb.Status = tt.status
 			if tt.disrupted > 0 {
-				pdb.Status.DisruptedPods = make(map[string]metav1.Time, tt.disrupted)
-				for i := 0; i < tt.disrupted; i++ {
-					pdb.Status.DisruptedPods[fmt.Sprintf("web-%d", i)] = metav1.Unix(0, 0)
-				}
+				pdb.Status.DisruptedPods = disruptedPods(tt.disrupted)
 			}
 			snapshot := Snapshot{Pods: []corev1.Pod{pod}, PDBs: []policyv1.PodDisruptionBudget{pdb}}
 			got := Analyze(snapshot, DrainOptions{IgnoreDaemonSets: true, DeleteEmptyDirData: true})
@@ -587,4 +586,50 @@ func copySnapshot(s Snapshot) Snapshot {
 		s.DaemonSets[i].DeepCopyInto(&c.DaemonSets[i])
 	}
 	return c
+}
+
+func TestAnalyzeSharedDisruptions(t *testing.T) {
+	controller := withController("apps/v1", "ReplicaSet", "web")
+	ready := withReady(corev1.ConditionTrue)
+	for _, tt := range []struct {
+		name       string
+		count      int
+		allowed    int32
+		expected   int32
+		first      string
+		wantSecond Result
+	}{
+		{"롤링 업데이트", 0, 1, 2, "web-a", NoBudget},
+		{"두 번째 승인 후 한도 초과", 1999, 2, 3, "web-a", Evictable},
+		{"첫 승인 후 한도 초과", 2000, 2, 3, "web-a", Undetermined},
+		{"예산 소진과 한도 초과", 2000, 1, 3, "web-a", Undetermined},
+		{"기존 이름 갱신", 2000, 2, 3, "web-0", Evictable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pdb := newPDB("shop", "web-pdb", &metav1.LabelSelector{})
+			pdb.Status = policyv1.PodDisruptionBudgetStatus{
+				CurrentHealthy: 3, DesiredHealthy: 3 - tt.allowed, ExpectedPods: tt.expected,
+				DisruptionsAllowed: tt.allowed, DisruptedPods: disruptedPods(tt.count),
+			}
+			s := Snapshot{Pods: []corev1.Pod{
+				newPod("shop", "web-b", controller, ready),
+				newPod("shop", "pending", controller, withPhase(corev1.PodPending)),
+				newPod("shop", "unready", controller, withReady(corev1.ConditionFalse)),
+				newPod("shop", tt.first, controller, ready),
+			}, PDBs: []policyv1.PodDisruptionBudget{pdb}}
+			before := copySnapshot(s)
+			got := Analyze(s, DrainOptions{})
+			for i, want := range []Result{tt.wantSecond, Evictable, Evictable, Evictable} {
+				if got[i].Name != s.Pods[i].Name || got[i].Result != want {
+					t.Errorf("got[%d] = %+v, want %s for %s", i, got[i], want, s.Pods[i].Name)
+				}
+			}
+			if tt.wantSecond == Undetermined && got[0].Reason != "PDB web-pdb: status.disruptedPods count=2001 > 2000" {
+				t.Errorf("reason = %q", got[0].Reason)
+			}
+			if !reflect.DeepEqual(Analyze(s, DrainOptions{}), got) || !reflect.DeepEqual(s, before) {
+				t.Error("반복 분석 결과 또는 입력이 변경됨")
+			}
+		})
+	}
 }

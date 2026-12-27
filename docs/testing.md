@@ -20,7 +20,14 @@
 
 `go test ./internal/analyze`는 PDB 상태의 세대 갱신 지연, 음수 예산,
 `disruptedPods` 2,000개와 2,001개의 경계, `DisruptionAllowed`의 `SyncFailed`를 검증합니다.
-eviction 승인 직후의 예산 선차감에 따른 수치 차이만으로는 오류로 분류하지 않습니다.
+예산이 양수인 상태에서 기대 Pod 수가 0 이하이거나 예산이 정상 Pod 수에서 최소 유지 수를 뺀 값보다 크면
+`undetermined`로 분류하는지 확인합니다. eviction 직후 예산 선차감과 롤링 업데이트 중
+기대 복제본 수를 초과한 정상 Pod는 허용합니다. 이때 예산이 1이면 Ready Pod 두 개 중 하나만 예산을 씁니다.
+
+공유 예산 테스트는 기존 기록이 1,999개와 2,000개일 때 신규 Pod 두 개를 순서대로 처리합니다.
+기록이 2,001개가 되면 다음 요청부터 예산 소진보다 한도 초과를 우선하는지 확인합니다.
+기존 이름을 갱신하면 예산만 차감하고, PDB 검사 생략이나 Ready 정책 예외는 기록도 늘리지 않습니다.
+
 예산 판단은 원래 `disruptionsAllowed`가 0이면 `desiredHealthy`와 `expectedPods`를 비교해
 `blocked`와 `no-budget`을 구분하고, 양수이면 같은 PDB를 공유하는 Pod가 남은 예산을 나눠 쓰며
 다 쓴 뒤의 Pod는 `no-budget`으로 분류하는지 검증합니다. PDB는 네임스페이스와 이름으로 구분합니다.
