@@ -170,3 +170,36 @@ func TestCheckBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckBudgetDisruptedPods(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		count   int
+		allowed int32
+		first   string
+		want    Result
+	}{
+		{"한도 도달", 1999, 2, "a", Evictable},
+		{"한도 초과", 2000, 2, "a", Undetermined},
+		{"예산 소진보다 한도 우선", 2000, 1, "a", Undetermined},
+		{"기존 기록 갱신", 2000, 2, "web-0", Evictable},
+		{"기존 기록도 예산 차감", 2000, 1, "web-0", NoBudget},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pdb := newPDB("shop", "web-pdb", &metav1.LabelSelector{})
+			pdb.Status.DisruptionsAllowed = tt.allowed
+			pdb.Status.DisruptedPods = disruptedPods(tt.count)
+			used := budgetUsage{}
+			if got := checkBudget(newPod("shop", tt.first), pdb, used); got.Result != Evictable {
+				t.Fatalf("first = %+v", got)
+			}
+			if got := checkBudget(newPod("shop", "b"), pdb, used); got.Result != tt.want {
+				t.Errorf("second = %+v, want %s", got, tt.want)
+			}
+			pdb.Namespace = "other"
+			if got := checkBudget(newPod("other", "b"), pdb, used); got.Result != Evictable {
+				t.Errorf("other namespace = %+v", got)
+			}
+		})
+	}
+}
