@@ -204,7 +204,7 @@ func TestAnalyze(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Analyze(tt.snapshot, DrainOptions{DeleteEmptyDirData: true})
+			got := Analyze(tt.snapshot, DrainOptions{IgnoreDaemonSets: true, DeleteEmptyDirData: true})
 			// Pod가 없을 때 nil과 빈 슬라이스를 모두 결과 0개로 인정합니다.
 			if len(got) != len(tt.want) {
 				t.Fatalf("len(Analyze()) = %d, want %d: %#v", len(got), len(tt.want), got)
@@ -283,7 +283,7 @@ func TestAnalyzePDBStatus(t *testing.T) {
 				}
 			}
 			snapshot := Snapshot{Pods: []corev1.Pod{pod}, PDBs: []policyv1.PodDisruptionBudget{pdb}}
-			got := Analyze(snapshot, DrainOptions{DeleteEmptyDirData: true})
+			got := Analyze(snapshot, DrainOptions{IgnoreDaemonSets: true, DeleteEmptyDirData: true})
 			want := []Verdict{{Namespace: "shop", Name: "web-1", Result: tt.wantResult,
 				PDBs: []string{"web-pdb"}, Reason: tt.wantReason}}
 			if !reflect.DeepEqual(got, want) {
@@ -471,7 +471,7 @@ func TestAnalyzeBudget(t *testing.T) {
 			before := copySnapshot(tt.snapshot)
 			// 남은 예산을 호출마다 새로 관리하는지 확인하려고 같은 Snapshot을 두 번 분석합니다.
 			for call := range 2 {
-				if got := Analyze(tt.snapshot, DrainOptions{DeleteEmptyDirData: true}); !reflect.DeepEqual(got, tt.want) {
+				if got := Analyze(tt.snapshot, DrainOptions{IgnoreDaemonSets: true, DeleteEmptyDirData: true}); !reflect.DeepEqual(got, tt.want) {
 					t.Errorf("Analyze() call %d = %#v, want %#v", call+1, got, tt.want)
 				}
 			}
@@ -490,6 +490,8 @@ func TestAnalyzeDrainOptions(t *testing.T) {
 	debug := newPod("shop", "debug", withLabels(labels), ready)
 	cache := newPod("shop", "cache", replicaSet, withLabels(labels), ready)
 	cache.Spec.Volumes = []corev1.Volume{{VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+	agent := newPod("shop", "agent", withController("apps/v1", "DaemonSet", "agent"), withLabels(labels), ready)
+	owner := []appsv1.DaemonSet{{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "agent"}}}
 	pdb := newPDB("shop", "web-pdb", &metav1.LabelSelector{MatchLabels: labels})
 	pdb.Status = policyv1.PodDisruptionBudgetStatus{DisruptionsAllowed: 1, CurrentHealthy: 2, DesiredHealthy: 1, ExpectedPods: 2}
 
@@ -497,14 +499,15 @@ func TestAnalyzeDrainOptions(t *testing.T) {
 	const allowed = "PDB web-pdb: disruptionsAllowed=1"
 	webAllowed := Verdict{Namespace: "shop", Name: "web", Result: Evictable, PDBs: []string{"web-pdb"}, Reason: allowed}
 	tests := []struct {
-		name string
-		pod  corev1.Pod
-		opts DrainOptions
-		want []Verdict
+		name       string
+		pod        corev1.Pod
+		daemonSets []appsv1.DaemonSet
+		opts       DrainOptions
+		want       []Verdict
 	}{
 		{
 			name: "Force가 꺼지면 컨트롤러 없는 Pod는 예산에서 제외",
-			pod:  debug, opts: DrainOptions{DeleteEmptyDirData: true},
+			pod:  debug, opts: DrainOptions{IgnoreDaemonSets: true, DeleteEmptyDirData: true},
 			want: []Verdict{
 				webAllowed,
 				{Namespace: "shop", Name: "debug", Result: NeedsFlag, Reason: "no controller (--force)"},
@@ -512,7 +515,7 @@ func TestAnalyzeDrainOptions(t *testing.T) {
 		},
 		{
 			name: "Force로 통과한 Pod도 공유 예산 사용",
-			pod:  debug, opts: DrainOptions{Force: true, DeleteEmptyDirData: true},
+			pod:  debug, opts: DrainOptions{IgnoreDaemonSets: true, Force: true, DeleteEmptyDirData: true},
 			want: []Verdict{
 				{Namespace: "shop", Name: "web", Result: NoBudget, PDBs: []string{"web-pdb"}, Reason: allowed + ", budget used by debug"},
 				{Namespace: "shop", Name: "debug", Result: Evictable, PDBs: []string{"web-pdb"}, Reason: allowed},
@@ -520,7 +523,7 @@ func TestAnalyzeDrainOptions(t *testing.T) {
 		},
 		{
 			name: "Force만 켜면 emptyDir 사용 Pod는 예산에서 제외",
-			pod:  cache, opts: DrainOptions{Force: true},
+			pod:  cache, opts: DrainOptions{IgnoreDaemonSets: true, Force: true},
 			want: []Verdict{
 				webAllowed,
 				{Namespace: "shop", Name: "cache", Result: NeedsFlag, Reason: "uses emptyDir (--delete-emptydir-data required)"},
@@ -528,16 +531,42 @@ func TestAnalyzeDrainOptions(t *testing.T) {
 		},
 		{
 			name: "emptyDir 삭제를 허용하면 공유 예산 사용",
-			pod:  cache, opts: DrainOptions{DeleteEmptyDirData: true},
+			pod:  cache, opts: DrainOptions{IgnoreDaemonSets: true, DeleteEmptyDirData: true},
 			want: []Verdict{
 				{Namespace: "shop", Name: "web", Result: NoBudget, PDBs: []string{"web-pdb"}, Reason: allowed + ", budget used by cache"},
 				{Namespace: "shop", Name: "cache", Result: Evictable, PDBs: []string{"web-pdb"}, Reason: allowed},
 			},
 		},
+		{
+			name: "IgnoreDaemonSets가 켜지면 DaemonSet Pod는 예산에서 제외",
+			pod:  agent, daemonSets: owner,
+			opts: DrainOptions{IgnoreDaemonSets: true, Force: true, DeleteEmptyDirData: true},
+			want: []Verdict{
+				webAllowed,
+				{Namespace: "shop", Name: "agent", Result: Skipped, Reason: "DaemonSet (--ignore-daemonsets)"},
+			},
+		},
+		{
+			name: "IgnoreDaemonSets가 꺼지면 Force를 켜도 DaemonSet Pod는 옵션이 필요하고 예산에서 제외",
+			pod:  agent, daemonSets: owner,
+			opts: DrainOptions{Force: true, DeleteEmptyDirData: true},
+			want: []Verdict{
+				webAllowed,
+				{Namespace: "shop", Name: "agent", Result: NeedsFlag, Reason: "managed by DaemonSet shop/agent (--ignore-daemonsets required)"},
+			},
+		},
+		{
+			name: "소유자가 삭제된 DaemonSet Pod는 IgnoreDaemonSets가 꺼져도 Force로 통과해 공유 예산 사용",
+			pod:  agent, opts: DrainOptions{Force: true, DeleteEmptyDirData: true},
+			want: []Verdict{
+				{Namespace: "shop", Name: "web", Result: NoBudget, PDBs: []string{"web-pdb"}, Reason: allowed + ", budget used by agent"},
+				{Namespace: "shop", Name: "agent", Result: Evictable, PDBs: []string{"web-pdb"}, Reason: allowed},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			snapshot := Snapshot{Pods: []corev1.Pod{web, tt.pod}, PDBs: []policyv1.PodDisruptionBudget{pdb}}
+			snapshot := Snapshot{Pods: []corev1.Pod{web, tt.pod}, PDBs: []policyv1.PodDisruptionBudget{pdb}, DaemonSets: tt.daemonSets}
 			if got := Analyze(snapshot, tt.opts); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Analyze() = %#v, want %#v", got, tt.want)
 			}

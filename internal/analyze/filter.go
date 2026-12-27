@@ -8,7 +8,7 @@ import (
 
 func filterPod(pod corev1.Pod, s Snapshot, opts DrainOptions) (Verdict, bool) {
 	// kubectl과 같은 순서로 검사해 여러 조건이 겹치면 먼저 확정된 이유를 표시합니다.
-	if v, done := filterDaemonSet(pod, s, opts.Force); done {
+	if v, done := filterDaemonSet(pod, s, opts); done {
 		return v, true
 	}
 	if _, mirror := pod.Annotations[corev1.MirrorPodAnnotationKey]; mirror {
@@ -20,7 +20,7 @@ func filterPod(pod corev1.Pod, s Snapshot, opts DrainOptions) (Verdict, bool) {
 	return filterUnreplicated(pod, opts.Force)
 }
 
-func filterDaemonSet(pod corev1.Pod, s Snapshot, force bool) (Verdict, bool) {
+func filterDaemonSet(pod corev1.Pod, s Snapshot, opts DrainOptions) (Verdict, bool) {
 	controller := metav1.GetControllerOf(&pod)
 	finished := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 	v := Verdict{Namespace: pod.Namespace, Name: pod.Name}
@@ -29,12 +29,18 @@ func filterDaemonSet(pod corev1.Pod, s Snapshot, force bool) (Verdict, bool) {
 		// kubectl과 같이 UID가 아닌 namespace와 소유자 이름으로 존재 여부를 확인합니다.
 		for _, ds := range s.DaemonSets {
 			if ds.Namespace == pod.Namespace && ds.Name == controller.Name {
+				// 소유자가 존재하면 Force를 켜도 --ignore-daemonsets가 필요합니다.
+				if !opts.IgnoreDaemonSets {
+					v.Result = NeedsFlag
+					v.Reason = "managed by DaemonSet " + pod.Namespace + "/" + controller.Name + " (--ignore-daemonsets required)"
+					return v, true
+				}
 				v.Result = Skipped
 				v.Reason = "DaemonSet (--ignore-daemonsets)"
 				return v, true
 			}
 		}
-		if force {
+		if opts.Force {
 			return Verdict{}, false
 		}
 		v.Result = NeedsFlag

@@ -25,8 +25,7 @@ dry-run은 거절 여부만 알려 주고, 어떤 PDB의 어떤 값 때문에 �
 - 한 번에 노드 하나를 분석합니다.
 - 클러스터는 조회만 하고, drain, cordon, 설정 변경은 하지 않습니다.
 - kubectl 플러그인 `kubectl-drainsim`으로 만들어 `kubectl drainsim <node>`로 실행합니다.
-- 분석 옵션의 기본값은 `--force=false`, `--delete-emptydir-data=true`입니다. `kubectl drain`에서 `--delete-emptydir-data`의 기본값은 `false`이므로 실제 drain에서 이 옵션을 생략할 때는 drainsim에 `--delete-emptydir-data=false`를 지정합니다.
-- `--ignore-daemonsets`는 항상 켠 상태를 가정하며 입력으로 받지 않습니다.
+- 분석 옵션의 기본값은 `--force=false`, `--ignore-daemonsets=true`, `--delete-emptydir-data=true`입니다. `kubectl drain`에서는 세 옵션의 기본값이 모두 `false`이므로, 실제 drain에서 `--ignore-daemonsets`나 `--delete-emptydir-data`를 생략할 때는 drainsim에 해당 옵션을 `false`로 지정합니다.
 - 분석 시점의 상태로 지금 eviction이 허용되는지와 그 근거만 판단합니다. 예산이 언제 회복될지, drain이 최종적으로 성공할지는 판단하지 않습니다.
 - 결과는 기본으로 터미널 표에 출력하고, `-o json`을 지정하면 JSON으로 출력합니다.
 
@@ -43,11 +42,14 @@ drainsim은 `kubectl drain`과 같은 순서로 Pod를 거릅니다. 아래 조�
 
 | 조건 | 결과 |
 | --- | --- |
-| 소유자 DaemonSet이 존재함 | `skipped` |
+| 소유자 DaemonSet이 존재하고 `--ignore-daemonsets=true` | `skipped` |
+| 소유자 DaemonSet이 존재하고 `--ignore-daemonsets=false` | `needs-flag` |
 | 소유자 DaemonSet이 삭제되었고 `--force=false` | `needs-flag` |
 | mirror Pod(static Pod) | `skipped` |
 | emptyDir을 사용하고 `--delete-emptydir-data=false` | `needs-flag` |
 | 컨트롤러가 없고 `--force=false` | `needs-flag` |
+
+소유자 DaemonSet이 존재하면 `--force`를 켜도 `--ignore-daemonsets`가 필요합니다. 반대로 소유자 DaemonSet이 삭제된 Pod에는 `--ignore-daemonsets`가 영향을 주지 않으며 `--force`만 확인합니다.
 
 `Succeeded`나 `Failed` 상태의 Pod는 DaemonSet, emptyDir, 컨트롤러 검사를 건너뛰고 mirror Pod 여부만 확인합니다. `Pending` 상태의 Pod는 PDB 검사에 앞서 위 필터를 거칩니다.
 
@@ -84,6 +86,8 @@ drainsim은 `kubectl drain`과 같은 순서로 Pod를 거릅니다. 아래 조�
 | `needs-flag` | 표시한 `kubectl drain` 옵션이 없으면 drain이 Pod를 퇴거하기 전에 중단됨 |
 | `skipped` | drain이 건드리지 않음 |
 | `undetermined` | PDB 오류 상태이거나 판단할 근거가 부족함 |
+
+판정은 Pod마다 따로 내립니다. `needs-flag`인 Pod가 하나라도 있으면 실제 drain은 `evictable`로 분류된 다른 Pod도 퇴거하지 않고 중단됩니다.
 
 `no-budget`과 `blocked`는 지금 eviction이 거절되는 근거를 설명합니다. 예산이 회복될지, 언제 회복될지, drain이 최종적으로 성공할지는 판단하지 않습니다. `evictable`도 PDB가 막지 않는다는 뜻일 뿐, drain 전체의 성공이나 서비스 가용성을 보장하지 않습니다.
 
@@ -131,7 +135,6 @@ batch        report-7xk2p      undetermined  PDB report: status.observedGenerati
 ## 열린 질문
 
 - server dry-run eviction을 보조 근거로 쓸지. 쓰려면 `pods/eviction` 생성 권한이 필요해서 조회 전용 원칙과 부딪힙니다.
-- `--ignore-daemonsets`를 끈 상태도 분석할 수 있도록 입력 옵션을 추가할지
 - JSON 필드 이름과 형식이 바뀔 때의 호환성 정책
 - 여러 노드 분석을 언제 범위에 넣을지
 
