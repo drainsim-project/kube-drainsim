@@ -82,6 +82,32 @@ func TestJSONKeepsComparisonOperatorsReadable(t *testing.T) {
 	}
 }
 
+func TestJSONKeepsReasonAfterTable(t *testing.T) {
+	const reason = "DaemonSet shop/a\tgent\r\n not found (--force required)"
+	verdicts := []analyze.Verdict{{Namespace: "shop", Name: "agent-x", Result: analyze.NeedsFlag, Reason: reason}}
+	if err := output.Table(&bytes.Buffer{}, verdicts); err != nil {
+		t.Fatal(err)
+	}
+	if verdicts[0].Reason != reason {
+		t.Errorf("Table() changed the input reason to %q, want %q", verdicts[0].Reason, reason)
+	}
+	var buf bytes.Buffer
+	if err := output.JSON(&buf, "worker-1", verdicts); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Pods []struct {
+			Reason string `json:"reason"`
+		} `json:"pods"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("invalid JSON: %v: %s", err, &buf)
+	}
+	if len(got.Pods) != 1 || got.Pods[0].Reason != reason {
+		t.Errorf("JSON() = %s, want one pod with reason %q", &buf, reason)
+	}
+}
+
 func TestJSONWriterError(t *testing.T) {
 	want := errors.New("output unavailable")
 	if err := output.JSON(failingWriter{err: want}, "worker-1", nil); !errors.Is(err, want) {

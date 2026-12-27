@@ -108,6 +108,8 @@ ops          debug             needs-flag    no controller (--force)
 batch        report-7xk2p      undetermined  PDB report: status.observedGeneration=2 < metadata.generation=3
 ```
 
+판단 이유에 줄바꿈이나 탭 같은 제어 문자가 있으면 표에는 `\n`, `\t`처럼 표시하고, JSON에는 원래 문자열을 그대로 담습니다.
+
 `kubectl drainsim worker-1 -o json`은 대상 노드의 모든 Pod 분석 결과를 출력합니다. 아래 예시는 위 표에서 `payment/api-0` 한 건만 발췌하고, 읽기 쉽도록 줄바꿈과 들여쓰기를 넣었습니다. 실제 CLI는 한 줄 JSON을 출력합니다.
 
 ```json
