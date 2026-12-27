@@ -2,6 +2,8 @@
 
 PDB 때문에 drain이 막히는 사례를 kind 클러스터에서 재현하고, PDB를 지운 대조군과 비교하는 절차입니다.
 
+같은 PDB를 공유하는 Pod 두 개의 예산 소진과 회복은 [공유 PDB 예산 비교](shared-budget.md)에서 확인합니다. 이 사례는 아래 준비와 클러스터 생성까지만 진행한 새 클러스터에서 시작합니다.
+
 실제 drain을 실행하므로 아래 이름으로 새로 만든 폐기 가능한 로컬 클러스터에서 진행합니다. 테스트 선택 기준은 [테스트 기준](testing.md#테스트의-구분)에 있습니다.
 
 ## 준비
@@ -15,9 +17,32 @@ PDB 때문에 drain이 막히는 사례를 kind 클러스터에서 재현하고,
 
 [pdb-blocked.yaml](examples/pdb-blocked.yaml)은 단일 replica Deployment와 `minAvailable: 1`인 PDB를 만듭니다. [공식 런타임 문서에 나오는 pause 이미지](https://kubernetes.io/docs/setup/production-environment/container-runtimes/#overriding-the-sandbox-pause-image)를 Pod 퇴거와 재배치를 관찰하기 위한 최소 대상으로 사용합니다.
 
+빌드하고 PATH를 설정한 터미널에서 아래 절차를 계속 진행합니다. README의 PATH 설정은 현재 터미널에만 적용됩니다. 새 터미널을 사용한다면 저장소 루트로 이동하고, 사용 중인 셸에 맞춰 PATH를 다시 설정합니다.
+
+Bash:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+PowerShell:
+
+```powershell
+$drainsimBin = Join-Path $env:LOCALAPPDATA "drainsim\bin"
+$env:PATH = "$drainsimBin;$env:PATH"
+```
+
+클러스터를 생성하기 전에 플러그인이 실행되는지 확인합니다.
+
+```sh
+kubectl drainsim --help
+```
+
+도움말이 출력되고 종료 코드가 0인지 확인합니다. `unknown command "drainsim" for "kubectl"` 오류가 나면 README의 빌드 경로와 현재 터미널의 PATH를 확인한 뒤 다시 실행합니다.
+
 ## 클러스터 생성
 
-저장소 루트에서 새 터미널로 시작합니다. `kind get clusters`에 이미 `drainsim-local`이 있다면 이 절차를 진행하지 말고, 본인이 만든 이전 실습 환경인지 먼저 확인합니다. 다른 클러스터를 재사용하지 않습니다.
+저장소 루트에서 PATH를 설정하고 플러그인 실행을 확인한 같은 터미널로 진행합니다. `kind get clusters`에 이미 `drainsim-local`이 있다면 이 절차를 진행하지 말고, 본인이 만든 이전 실습 환경인지 먼저 확인합니다. 다른 클러스터를 재사용하지 않습니다.
 
 먼저 사용하는 셸의 명령 하나로 전용 kubeconfig 임시 파일을 만듭니다.
 
