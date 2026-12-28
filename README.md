@@ -66,8 +66,10 @@ kubeconfig의 실행 주체에는 다음 권한이 필요합니다. 권한 오�
 ClusterRole과 ClusterRoleBinding을 만들 수 있는 관리자 계정으로 저장소 루트에서 예제를 적용합니다.
 
 ```sh
-kubectl apply -f docs/examples/clusterrole.yaml
+kubectl create -f docs/examples/clusterrole.yaml
 ```
+
+`AlreadyExists` 오류가 나면 같은 이름의 ClusterRole이 이미 있는 것이므로, 덮어쓰지 말고 그 역할의 용도와 연결된 계정을 먼저 확인합니다.
 
 이어서 실행 주체의 종류에 맞는 명령 하나로 연결합니다. `alice`, `drainsim-users`, `ops:drainsim`은 실제 사용자, 그룹, `네임스페이스:ServiceAccount`로 바꿉니다.
 
