@@ -75,7 +75,7 @@ kubectl get clusterrolebindings,rolebindings --all-namespaces -o wide
 kubectl create -f docs/examples/clusterrole.yaml
 ```
 
-의도하지 않은 연결이 있거나 `AlreadyExists` 오류가 나면 기존 역할을 덮어쓰거나 계정에 연결하지 않습니다. 예제의 `metadata.name`과 아래 명령의 바인딩 이름 및 `--clusterrole`을 겹치지 않는 같은 이름으로 바꿔 진행합니다.
+의도하지 않은 연결이 있거나 `AlreadyExists` 오류가 나면 기존 역할을 덮어쓰거나 계정에 연결하지 않습니다. 예제의 `metadata.name`과 아래 명령의 바인딩 이름 및 `--clusterrole`을 위 `ROLE` 열에도 없는 새 이름 하나로 바꿔 진행합니다.
 
 이어서 실행 주체의 종류에 맞는 명령 하나로 연결합니다. `alice`, `drainsim-users`, `ops:drainsim`은 실제 사용자, 그룹, `네임스페이스:ServiceAccount`로 바꿉니다.
 
