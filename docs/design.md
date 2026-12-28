@@ -4,7 +4,7 @@ drainsim이 해결할 문제, 판단 규칙과 결과 형식을 정리합니다.
 
 ## 문제
 
-노드 drain은 PodDisruptionBudget(PDB) 때문에 자주 멈춥니다. 다음 PDB는 Pod가 모두 정상이어도 퇴거를 허용하지 않습니다.
+노드 drain은 PodDisruptionBudget(PDB) 때문에 자주 멈춥니다. 다음 예시는 정상 Pod 수가 기대 복제본 수와 같아 퇴거 예산이 0인 상황을 가정합니다.
 
 - replica 1개에 `minAvailable: 1`
 - `maxUnavailable: 0`
@@ -25,8 +25,7 @@ dry-run은 거절 여부만 알려 주고, 어떤 PDB의 어떤 값 때문에 �
 - 한 번에 노드 하나를 분석합니다.
 - 클러스터는 조회만 하고, drain, cordon, 설정 변경은 하지 않습니다.
 - kubectl 플러그인 `kubectl-drainsim`으로 만들어 `kubectl drainsim <node>`로 실행합니다.
-- 분석 옵션의 기본값은 `--force=false`, `--delete-emptydir-data=true`입니다. `kubectl drain`에서 `--delete-emptydir-data`의 기본값은 `false`이므로 실제 drain에서 이 옵션을 생략할 때는 drainsim에 `--delete-emptydir-data=false`를 지정합니다.
-- `--ignore-daemonsets`는 항상 켠 상태를 가정하며 입력으로 받지 않습니다.
+- 분석 옵션의 기본값은 `--force=false`, `--ignore-daemonsets=true`, `--delete-emptydir-data=true`입니다. `kubectl drain`에서는 세 옵션의 기본값이 모두 `false`이므로, 실제 drain에서 `--ignore-daemonsets`나 `--delete-emptydir-data`를 생략할 때는 drainsim에 해당 옵션을 `false`로 지정합니다.
 - 분석 시점의 상태로 지금 eviction이 허용되는지와 그 근거만 판단합니다. 예산이 언제 회복될지, drain이 최종적으로 성공할지는 판단하지 않습니다.
 - 결과는 기본으로 터미널 표에 출력하고, `-o json`을 지정하면 JSON으로 출력합니다.
 
@@ -43,11 +42,14 @@ drainsim은 `kubectl drain`과 같은 순서로 Pod를 거릅니다. 아래 조�
 
 | 조건 | 결과 |
 | --- | --- |
-| 소유자 DaemonSet이 존재함 | `skipped` |
+| 소유자 DaemonSet이 존재하고 `--ignore-daemonsets=true` | `skipped` |
+| 소유자 DaemonSet이 존재하고 `--ignore-daemonsets=false` | `needs-flag` |
 | 소유자 DaemonSet이 삭제되었고 `--force=false` | `needs-flag` |
 | mirror Pod(static Pod) | `skipped` |
 | emptyDir을 사용하고 `--delete-emptydir-data=false` | `needs-flag` |
 | 컨트롤러가 없고 `--force=false` | `needs-flag` |
+
+소유자 DaemonSet이 존재하면 `--force`를 켜도 `--ignore-daemonsets`가 필요합니다. 반대로 소유자 DaemonSet이 삭제된 Pod에는 `--ignore-daemonsets`가 영향을 주지 않으며 `--force`만 확인합니다.
 
 `Succeeded`나 `Failed` 상태의 Pod는 DaemonSet, emptyDir, 컨트롤러 검사를 건너뛰고 mirror Pod 여부만 확인합니다. `Pending` 상태의 Pod는 PDB 검사에 앞서 위 필터를 거칩니다.
 
@@ -61,18 +63,18 @@ drainsim은 `kubectl drain`과 같은 순서로 Pod를 거릅니다. 아래 조�
    - `unhealthyPodEvictionPolicy`가 `AlwaysAllow`
    - 기본값 `IfHealthyBudget`에서 `currentHealthy >= desiredHealthy`이고 `desiredHealthy > 0`
 4. `status.observedGeneration`이 `metadata.generation`보다 작으면 API가 지금은 429로 거절하고, 상태 값으로 예산을 판단할 수 없습니다. → `undetermined`
-5. `disruptionsAllowed`가 음수이거나 `status.disruptedPods` 항목이 2,000개를 초과하면 API가 403으로 거절합니다. 정상적인 예산 부족과 구분합니다. → `undetermined`
-6. `DisruptionAllowed` 조건의 reason이 `SyncFailed`이면 PDB 컨트롤러가 동기화에 실패한 상태입니다. API가 이 조건을 직접 검사하지는 않지만, drainsim은 예산 부족의 원인을 단정하지 않습니다. 다른 상태 값이 서로 맞지 않아 원인을 판단할 수 없는 경우도 같습니다. → `undetermined`
+5. `disruptionsAllowed`가 음수이거나 `status.disruptedPods` 항목이 2,000개를 초과하면 API가 403으로 거절합니다. 공유 예산을 배분할 때도 매 요청 전에 기록 수를 확인합니다. 예산 소진과 한도 초과가 겹치면 한도 초과를 우선합니다. → `undetermined`
+6. `DisruptionAllowed` 조건의 reason이 `SyncFailed`이면 PDB 컨트롤러가 동기화에 실패한 상태입니다. 또한 `disruptionsAllowed`가 양수인데 `expectedPods`가 0 이하이거나 예산이 `currentHealthy - desiredHealthy`보다 크면 상태 수치가 모순됩니다. 두 경우 모두 drainsim이 보수적으로 판단하는 조건이며 eviction API의 직접적인 거절 조건은 아닙니다. → `undetermined`
 7. 위 검사를 통과하고 `disruptionsAllowed`가 0이면 API가 429로 거절합니다.
    - `desiredHealthy`가 `expectedPods` 이상이면 Pod가 `expectedPods`만큼 정상이어도 예산이 0입니다. → `blocked`
    - 그렇지 않으면 현재 예산이 부족한 상태입니다. → `no-budget`
-8. `disruptionsAllowed`가 1 이상이면 eviction마다 1씩 줄어듭니다. 같은 PDB에 묶인 노드의 Pod 중 `disruptionsAllowed`개까지는 → `evictable`, 나머지는 → `no-budget`. 앞선 규칙에서 결과가 정해진 Pod는 예산을 쓰지 않습니다.
+8. `disruptionsAllowed`가 1 이상이면 eviction마다 1씩 줄어듭니다. 남은 예산으로 승인한 Pod는 `evictable`로 분류하고 해당 PDB의 `disruptedPods`에 이름을 기록합니다. 같은 이름을 갱신해도 예산은 차감하지만 기록 수는 늘지 않습니다. 2,000개에서 새 이름을 추가하면 다음 요청부터 5번 규칙이 적용됩니다. 한도 이내에서 예산을 다 쓰면 이후 요청은 `no-budget`입니다. 앞선 규칙에서 결과가 정해진 Pod는 예산과 기록을 쓰지 않습니다.
 
 실제 drain에 사용할 옵션을 바꿨다면 변경한 조건으로 `kubectl drainsim`을 다시 실행하세요. 예를 들어 컨트롤러가 없는 Ready Pod는 기본 설정에서 `needs-flag`로 분류되어 예산 배분에서 빠집니다. `kubectl drain`에만 `--force`를 추가하면 이 Pod가 같은 PDB의 남은 예산을 먼저 써서 `evictable`로 판단했던 다른 Pod의 퇴거 요청이 거절될 수 있습니다.
 
 `kubectl drain`은 Pod마다 eviction을 동시에 요청하므로 어느 Pod가 먼저 예산을 쓸지는 정해져 있지 않습니다. drainsim은 입력 순서와 관계없이 같은 결과를 내도록 Pod의 네임스페이스와 이름순으로 예산을 배분하고, 결과는 입력한 Pod 순서대로 반환합니다. 이 배분 순서는 실제 eviction 순서를 보장하지 않습니다.
 
-정상 동기화 시 PDB 컨트롤러는 예산을 `currentHealthy - desiredHealthy`로 계산하고, 계산 결과가 0 이하이거나 `expectedPods`가 0 이하이면 0으로 둡니다. 동기화 실패 때도 예산을 0으로 두므로 숫자만으로 원인을 판단하지 않습니다. 또한 `disruptedPods`에 기록된 기존 Ready Pod는 일시적으로 `currentHealthy`에서 제외됩니다. 삭제되지 않은 Pod의 기록이 만료되면 새 Pod 생성이나 Ready 전환 없이도 다시 계산에 포함되어 예산이 회복될 수 있습니다.
+정상 동기화 시 PDB 컨트롤러는 예산을 `currentHealthy - desiredHealthy`로 계산하고, 계산 결과가 0 이하이거나 `expectedPods`가 0 이하이면 0으로 둡니다. eviction 승인 직후에는 예산이 먼저 차감돼 계산값보다 작을 수 있습니다. 롤링 업데이트 중에는 `maxUnavailable: 0`이어도 기대 복제본 2개에 정상 Pod가 3개라면 예산이 1일 수 있습니다. 동기화 실패 때도 예산을 0으로 두므로 숫자만으로 원인을 판단하지 않습니다. 또한 `disruptedPods`에 기록된 기존 Ready Pod는 일시적으로 `currentHealthy`에서 제외됩니다. 삭제되지 않은 Pod의 기록이 만료되면 새 Pod 생성이나 Ready 전환 없이도 다시 계산에 포함되어 예산이 회복될 수 있습니다.
 
 ## 결과 분류 (제안)
 
@@ -84,6 +86,8 @@ drainsim은 `kubectl drain`과 같은 순서로 Pod를 거릅니다. 아래 조�
 | `needs-flag` | 표시한 `kubectl drain` 옵션이 없으면 drain이 Pod를 퇴거하기 전에 중단됨 |
 | `skipped` | drain이 건드리지 않음 |
 | `undetermined` | PDB 오류 상태이거나 판단할 근거가 부족함 |
+
+판정은 Pod마다 따로 내립니다. `needs-flag`인 Pod가 하나라도 있으면 실제 drain은 `evictable`로 분류된 다른 Pod도 퇴거하지 않고 중단됩니다.
 
 `no-budget`과 `blocked`는 지금 eviction이 거절되는 근거를 설명합니다. 예산이 회복될지, 언제 회복될지, drain이 최종적으로 성공할지는 판단하지 않습니다. `evictable`도 PDB가 막지 않는다는 뜻일 뿐, drain 전체의 성공이나 서비스 가용성을 보장하지 않습니다.
 
@@ -103,6 +107,8 @@ kube-system  kube-proxy-x2k9q  skipped       DaemonSet (--ignore-daemonsets)
 ops          debug             needs-flag    no controller (--force)
 batch        report-7xk2p      undetermined  PDB report: status.observedGeneration=2 < metadata.generation=3
 ```
+
+판단 이유에 줄바꿈이나 탭 같은 제어 문자가 있으면 표에는 `\n`, `\t`처럼 표시하고, JSON에는 원래 문자열을 그대로 담습니다.
 
 `kubectl drainsim worker-1 -o json`은 대상 노드의 모든 Pod 분석 결과를 출력합니다. 아래 예시는 위 표에서 `payment/api-0` 한 건만 발췌하고, 읽기 쉽도록 줄바꿈과 들여쓰기를 넣었습니다. 실제 CLI는 한 줄 JSON을 출력합니다.
 
@@ -131,7 +137,6 @@ batch        report-7xk2p      undetermined  PDB report: status.observedGenerati
 ## 열린 질문
 
 - server dry-run eviction을 보조 근거로 쓸지. 쓰려면 `pods/eviction` 생성 권한이 필요해서 조회 전용 원칙과 부딪힙니다.
-- `--ignore-daemonsets`를 끈 상태도 분석할 수 있도록 입력 옵션을 추가할지
 - JSON 필드 이름과 형식이 바뀔 때의 호환성 정책
 - 여러 노드 분석을 언제 범위에 넣을지
 

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -84,64 +86,91 @@ func TestRunFormats(t *testing.T) {
 }
 
 func TestRunDrainOptions(t *testing.T) {
-	// 컨트롤러와 emptyDir 조건을 함께 두어 두 옵션의 기본값과 우선순위를 구분합니다.
+	// 소유자가 있는 DaemonSet Pod와 emptyDir을 쓰는 컨트롤러 없는 Pod를 함께 두어
+	// 세 옵션의 기본값과 우선순위를 구분합니다.
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "debug"},
-		Spec: corev1.PodSpec{
-			NodeName: node.Name,
-			Volumes:  []corev1.Volume{{VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
-		},
+	emptyDir := []corev1.Volume{{VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+	daemonSet := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "ops", Name: "agent"}}
+	agentPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "ops", Name: "agent-1",
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "agent", Controller: new(true)}}},
+		Spec:   corev1.PodSpec{NodeName: node.Name, Volumes: emptyDir},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}
+	debugPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "debug"},
+		Spec:       corev1.PodSpec{NodeName: node.Name, Volumes: emptyDir},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+
+	type verdict struct{ Namespace, Name, Result, Reason string }
+	skipped := verdict{"ops", "agent-1", "skipped", "DaemonSet (--ignore-daemonsets)"}
+	needsIgnore := verdict{"ops", "agent-1", "needs-flag", "managed by DaemonSet ops/agent (--ignore-daemonsets required)"}
+	needsForce := verdict{"shop", "debug", "needs-flag", "no controller (--force)"}
+	needsDelete := verdict{"shop", "debug", "needs-flag", "uses emptyDir (--delete-emptydir-data required)"}
+	evictable := verdict{"shop", "debug", "evictable", "no matching PDB"}
 	tests := []struct {
-		name   string
-		args   []string
-		result string
-		reason string
+		name string
+		args []string
+		want []verdict
 	}{
+		{name: "defaults", args: []string{"worker-1"}, want: []verdict{skipped, needsForce}},
 		{
-			name: "defaults", args: []string{"worker-1"},
-			result: "needs-flag", reason: "no controller (--force)",
+			name: "explicit defaults",
+			args: []string{"--force=false", "--ignore-daemonsets=true", "worker-1", "--delete-emptydir-data=true"},
+			want: []verdict{skipped, needsForce},
+		},
+		{name: "force after node", args: []string{"worker-1", "--force"}, want: []verdict{skipped, evictable}},
+		{
+			name: "all enabled",
+			args: []string{"--force", "worker-1", "--delete-emptydir-data", "--ignore-daemonsets"},
+			want: []verdict{skipped, evictable},
+		},
+		{name: "keep emptyDir", args: []string{"worker-1", "--delete-emptydir-data=false"}, want: []verdict{skipped, needsDelete}},
+		{
+			name: "force and keep emptyDir",
+			args: []string{"--delete-emptydir-data=false", "worker-1", "--force"},
+			want: []verdict{skipped, needsDelete},
 		},
 		{
-			name: "explicit defaults", args: []string{"--force=false", "worker-1", "--delete-emptydir-data=true"},
-			result: "needs-flag", reason: "no controller (--force)",
+			name: "reject DaemonSet Pods after node",
+			args: []string{"worker-1", "--ignore-daemonsets=false"},
+			want: []verdict{needsIgnore, needsForce},
 		},
 		{
-			name: "force after node", args: []string{"worker-1", "--force"},
-			result: "evictable", reason: "no matching PDB",
+			name: "force does not replace ignore-daemonsets",
+			args: []string{"--ignore-daemonsets=false", "worker-1", "--force"},
+			want: []verdict{needsIgnore, evictable},
 		},
 		{
-			name: "force before node", args: []string{"--force", "worker-1", "--delete-emptydir-data"},
-			result: "evictable", reason: "no matching PDB",
+			name: "kubectl drain defaults",
+			args: []string{"--ignore-daemonsets=false", "--delete-emptydir-data=false", "worker-1"},
+			want: []verdict{needsIgnore, needsDelete},
 		},
 		{
-			name: "keep emptyDir", args: []string{"worker-1", "--delete-emptydir-data=false"},
-			result: "needs-flag", reason: "uses emptyDir (--delete-emptydir-data required)",
-		},
-		{
-			name: "force and keep emptyDir", args: []string{"--delete-emptydir-data=false", "worker-1", "--force"},
-			result: "needs-flag", reason: "uses emptyDir (--delete-emptydir-data required)",
+			name: "only force",
+			args: []string{"worker-1", "--force", "--ignore-daemonsets=false", "--delete-emptydir-data=false"},
+			want: []verdict{needsIgnore, needsDelete},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			table := runReadOnly(t, fake.NewClientset(node, pod), tt.args)
-			want := "NAMESPACE POD RESULT REASON shop debug " + tt.result + " " + tt.reason
+			table := runReadOnly(t, fake.NewClientset(node, daemonSet, agentPod, debugPod), tt.args)
+			want := "NAMESPACE POD RESULT REASON"
+			for _, v := range tt.want {
+				want += " " + strings.Join([]string{v.Namespace, v.Name, v.Result, v.Reason}, " ")
+			}
 			if got := strings.Join(strings.Fields(string(table)), " "); got != want {
 				t.Errorf("table = %q, want %q", got, want)
 			}
 
-			data := runReadOnly(t, fake.NewClientset(node, pod), append(tt.args, "-o", "json"))
-			var report struct {
-				Pods []struct{ Result, Reason string }
-			}
+			data := runReadOnly(t, fake.NewClientset(node, daemonSet, agentPod, debugPod), append(tt.args, "-o", "json"))
+			var report struct{ Pods []verdict }
 			if err := json.Unmarshal(data, &report); err != nil {
 				t.Fatal(err)
 			}
-			if len(report.Pods) != 1 || report.Pods[0].Result != tt.result || report.Pods[0].Reason != tt.reason {
-				t.Errorf("unexpected JSON: %s", data)
+			if !slices.Equal(report.Pods, tt.want) {
+				t.Errorf("JSON pods = %+v, want %+v", report.Pods, tt.want)
 			}
 		})
 	}
@@ -158,8 +187,8 @@ func TestRunArgumentErrors(t *testing.T) {
 		{name: "extra node", args: []string{"worker-1", "worker-2"}, want: "expected one node name"},
 		{name: "invalid output", args: []string{"worker-1", "-o", "yaml"}, want: "unsupported output format"},
 		{name: "unknown option", args: []string{"worker-1", "--unknown-flag"}, want: "unknown flag"},
-		{name: "fixed daemonset option", args: []string{"worker-1", "--ignore-daemonsets=false"}, want: "unknown flag"},
 		{name: "invalid force", args: []string{"worker-1", "--force=invalid"}, want: "--force"},
+		{name: "invalid ignore-daemonsets", args: []string{"worker-1", "--ignore-daemonsets=invalid"}, want: "--ignore-daemonsets"},
 		{name: "invalid delete-emptydir-data", args: []string{"--delete-emptydir-data=invalid", "worker-1"}, want: "--delete-emptydir-data"},
 	}
 	for _, tt := range tests {
@@ -186,8 +215,9 @@ func TestRunHelp(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"kubectl drainsim <node>", "--output", "--ignore-daemonsets",
-		"--force", "(default false)", "--delete-emptydir-data=false", "(default true)", "kubectl drain default",
+		"kubectl drainsim <node>", "--output", "--force", "(default false)",
+		"Skip pods managed by an existing DaemonSet (default true)", "Assume deletion of emptyDir data is allowed (default true)",
+		"Use --ignore-daemonsets=false --delete-emptydir-data=false to match the kubectl drain defaults.",
 	} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("help missing %q: %s", want, stdout.String())

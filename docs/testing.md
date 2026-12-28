@@ -20,7 +20,14 @@
 
 `go test ./internal/analyze`는 PDB 상태의 세대 갱신 지연, 음수 예산,
 `disruptedPods` 2,000개와 2,001개의 경계, `DisruptionAllowed`의 `SyncFailed`를 검증합니다.
-eviction 승인 직후의 예산 선차감에 따른 수치 차이만으로는 오류로 분류하지 않습니다.
+예산이 양수인 상태에서 기대 Pod 수가 0 이하이거나 예산이 정상 Pod 수에서 최소 유지 수를 뺀 값보다 크면
+`undetermined`로 분류하는지 확인합니다. eviction 직후 예산 선차감과 롤링 업데이트 중
+기대 복제본 수를 초과한 정상 Pod는 허용합니다. 이때 예산이 1이면 Ready Pod 두 개 중 하나만 예산을 씁니다.
+
+공유 예산 테스트는 기존 기록이 1,999개와 2,000개일 때 신규 Pod 두 개를 순서대로 처리합니다.
+기록이 2,001개가 되면 다음 요청부터 예산 소진보다 한도 초과를 우선하는지 확인합니다.
+기존 이름을 갱신하면 예산만 차감하고, PDB 검사 생략이나 Ready 정책 예외는 기록도 늘리지 않습니다.
+
 예산 판단은 원래 `disruptionsAllowed`가 0이면 `desiredHealthy`와 `expectedPods`를 비교해
 `blocked`와 `no-budget`을 구분하고, 양수이면 같은 PDB를 공유하는 Pod가 남은 예산을 나눠 쓰며
 다 쓴 뒤의 Pod는 `no-budget`으로 분류하는지 검증합니다. PDB는 네임스페이스와 이름으로 구분합니다.
@@ -36,19 +43,29 @@ Memory 방식까지 감지하는지 확인합니다. 볼륨이 없거나 ConfigM
 상태의 Pod는 옵션과 관계없이 다음 검사로 넘깁니다.
 
 drain 필터는 kubectl v1.34.11을 기준으로 공통 도우미가 만든 Pod를 사용해 검증합니다.
-`filterDaemonSet`과 `filterUnreplicated`의 테이블 테스트는 `Force`가 false이면 컨트롤러가
-없거나 소유자 DaemonSet이 삭제된 Pod가 기존 이유로 `needs-flag`가 되고, true이면
-빈 판정과 `done=false`를 반환하여 다음 검사로 넘어가는지 확인합니다.
+`filterDaemonSet`과 `filterUnreplicated`의 테이블 테스트는 `IgnoreDaemonSets`를 켠 상태에서
+`Force`가 false이면 컨트롤러가 없거나 소유자 DaemonSet이 삭제된 Pod가 기존 이유로
+`needs-flag`가 되고, true이면 빈 판정과 `done=false`를 반환하여 다음 검사로 넘어가는지 확인합니다.
 Controller 표시 없는 소유자 참조, DaemonSet의 namespace와 이름 및 API 그룹,
-Succeeded와 Failed 상태도 확인합니다. 존재하는 DaemonSet의 Pod는 `Force`와 관계없이
-`skipped`이며, 삭제된 DaemonSet과 mirror 조건이 겹쳐도 `Force`로 DaemonSet 검사를
-통과한 결과를 `evictable`로 확정하지 않는지 검증합니다.
+Succeeded와 Failed 상태도 확인합니다. 삭제된 DaemonSet과 mirror 조건이 겹쳐도
+`Force`로 DaemonSet 검사를 통과한 결과를 `evictable`로 확정하지 않는지 검증합니다.
+
+`IgnoreDaemonSets`와 `Force`의 네 가지 조합은 별도의 테이블 테스트로 확인합니다.
+소유자 DaemonSet이 존재하는 Running 또는 Pending 상태의 Pod는 `Force`와 관계없이
+`IgnoreDaemonSets`가 true이면 `skipped`, false이면 `needs-flag`입니다. 소유자 DaemonSet이
+삭제되었거나 namespace 또는 이름이 다른 DaemonSet만 있으면 `IgnoreDaemonSets`와 관계없이
+`Force`에 따라 판정합니다. Succeeded 또는 Failed 상태의 DaemonSet Pod와 DaemonSet이
+관리하지 않는 Pod는 모든 조합에서 다음 검사로 넘깁니다.
 
 `filterPod` 테스트는 DaemonSet, mirror Pod, emptyDir, 컨트롤러 유무 순서로 검사하는지
 확인합니다. 소유자 DaemonSet이 삭제된 mirror Pod는 `Force`가 true여도 `skipped`이며,
-두 필드가 모두 false이면 컨트롤러가 없고 emptyDir을 사용하는 Pod는 emptyDir 때문에 `needs-flag`가 됩니다.
+`Force`와 `DeleteEmptyDirData`가 모두 false이면 컨트롤러가 없고 emptyDir을 사용하는 Pod는
+emptyDir 때문에 `needs-flag`가 됩니다.
+`IgnoreDaemonSets`가 false이면 소유자 DaemonSet이 존재하는 Pod는 mirror 조건이나 emptyDir이 겹쳐도
+DaemonSet 때문에 `needs-flag`가 됩니다.
 `Analyze` 테스트는 같은 PDB를 공유하는 Ready Pod 중 `Force`로 필터를 통과한 Pod가
-예산 배분에 포함되고, emptyDir 검사에서 `needs-flag`가 된 Pod는 예산을 쓰지 않는지 확인합니다.
+예산 배분에 포함되고, emptyDir 검사에서 `needs-flag`가 된 Pod와 DaemonSet 검사에서 `skipped`나
+`needs-flag`가 된 Pod는 예산을 쓰지 않는지 확인합니다.
 
 `internal/collect.Pods`는 대상 노드의 Pod 전체와 종료되지 않은 Pod의 소유자 DaemonSet을
 조회해 `analyze.Snapshot`을 반환합니다. PDB 조회는 포함하지 않으므로 PDB 분석 전에
@@ -76,9 +93,9 @@ go test ./cmd/kubectl-drainsim ./internal/output
 
 CLI 연결 테스트는 Kubernetes fake client와 출력 버퍼를 주입해 `run`의 반환값과 요청을 확인합니다. 기본 표와 JSON에 실제 분석 결과가 담기는지, `--kubeconfig`와 `--context`가 전달되는지, 조회에는 `get`과 `list`만 사용하는지 검증합니다. 잘못된 인자나 출력 형식 및 도움말 요청은 클라이언트를 만들지 않는지 확인합니다. Node NotFound와 PDB 조회 거절 시 결과를 출력하지 않고 오류를 반환하며, 존재하는 빈 노드는 `pods: []`로 성공하는지도 확인합니다.
 
-drain 옵션을 생략한 경우와 `--force=false --delete-emptydir-data=true`를 명시한 경우의 결과를 비교합니다. 두 옵션을 노드 이름 앞뒤에 지정해도 표와 JSON에 같은 판정과 이유가 표시되는지, 잘못된 bool 값을 입력하면 클라이언트를 만들기 전에 오류를 반환하는지 확인합니다.
+drain 옵션을 생략한 경우와 `--force=false --ignore-daemonsets=true --delete-emptydir-data=true`를 명시한 경우의 결과를 비교합니다. 소유자가 있는 DaemonSet Pod와 emptyDir을 쓰는 컨트롤러 없는 Pod를 한 노드에 두고, 세 옵션을 노드 이름 앞뒤에 조합해도 표와 JSON에 같은 판정과 이유가 표시되는지, 잘못된 bool 값을 입력하면 클라이언트를 만들기 전에 오류를 반환하는지 확인합니다.
 
-출력 테스트는 표의 머리글과 입력 순서, JSON의 필드와 Pod 순서 및 빈 Pod와 PDB 배열을 확인합니다. 판단 이유의 따옴표와 줄바꿈을 보존하는지, 출력 대상의 쓰기 오류를 반환하는지도 검증합니다. JSON은 역직렬화한 값뿐 아니라 원문 출력에도 `>=`와 `<` 비교 연산자가 그대로 표시되는지 확인합니다.
+출력 테스트는 표의 머리글과 입력 순서, JSON의 필드와 Pod 순서 및 빈 Pod와 PDB 배열을 확인합니다. 판단 이유에 줄바꿈이나 탭 같은 제어 문자가 있어도 표에는 `\n`, `\t`처럼 표시되어 Pod 하나가 한 행에 유지되는지, JSON에는 원래 문자열이 보존되는지 확인합니다. 출력 대상의 쓰기 오류를 반환하는지도 검증합니다. JSON은 역직렬화한 값뿐 아니라 원문 출력에도 `>=`와 `<` 비교 연산자가 그대로 표시되는지 확인합니다.
 
 이 테스트는 실제 kubeconfig 인증이나 API 서버의 권한 검사, kubectl의 플러그인 탐색 또는 프로세스 종료 코드를 검증하지 않습니다. 실제 클러스터에서의 조회와 분석 및 drain 결과 비교는 아래 kind 절차로 확인합니다.
 
@@ -91,6 +108,8 @@ drain 옵션을 생략한 경우와 `--force=false --delete-emptydir-data=true`�
 3. 실제 drain을 실행하고 종료 코드, eviction 거절 메시지, Pod 상태를 확인합니다.
 4. drain 성공과 대체 Pod의 Ready는 따로 확인합니다. 실제 요청을 처리하는 워크로드를 검증할 때는 서비스 가용성도 별도로 확인합니다. 기본 `pause` 예제는 요청을 처리하지 않으므로 서비스 가용성 검사에서 제외합니다.
 5. 예상과 실제의 차이를 정확성 기준의 분류로 기록합니다.
+
+`--force`, `--delete-emptydir-data`, `--ignore-daemonsets`에 따른 판단은 [drain 옵션별 비교](drain-options.md)의 다섯 가지 조건으로 확인합니다.
 
 사용한 도구 버전과 manifest, 분석 결과, 실제 결과와 로그를 PR 본문의 검증 항목([PR 템플릿](../.github/PULL_REQUEST_TEMPLATE.md))에 남깁니다.
 

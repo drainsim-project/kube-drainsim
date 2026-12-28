@@ -1,6 +1,7 @@
 package analyze
 
 import (
+	"fmt"
 	"maps"
 
 	corev1 "k8s.io/api/core/v1"
@@ -106,4 +107,12 @@ func newPDB(namespace, name string, selector *metav1.LabelSelector) policyv1.Pod
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
 		Spec:       policyv1.PodDisruptionBudgetSpec{Selector: selector},
 	}
+}
+
+func disruptedPods(count int) map[string]metav1.Time {
+	records := make(map[string]metav1.Time, count)
+	for i := range count {
+		records[fmt.Sprintf("web-%d", i)] = metav1.Unix(0, 0)
+	}
+	return records
 }
