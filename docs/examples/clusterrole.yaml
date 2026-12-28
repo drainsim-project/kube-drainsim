@@ -1,0 +1,23 @@
+# drainsim 실행에 필요한 조회 권한만 담은 ClusterRole입니다.
+# 계정에 연결하는 방법은 README의 조회 권한 항목을 참고합니다.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: drainsim
+rules:
+  # 대상 노드가 있는지 확인합니다.
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get"]
+  # 대상 노드의 Pod를 조회합니다. RBAC로는 특정 노드의 Pod만 허용할 수 없습니다.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  # Pod를 소유한 DaemonSet이 남아 있는지 확인합니다.
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["get"]
+  # 대상 Pod에 적용되는 PDB를 확인합니다.
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["list"]

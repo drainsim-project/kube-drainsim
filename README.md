@@ -61,6 +61,27 @@ kubeconfig의 실행 주체에는 다음 권한이 필요합니다. 권한 오�
 | `apps` | `daemonsets` | `get` | 대상 Pod의 소유자 DaemonSet이 있는 네임스페이스 |
 | `policy` | `poddisruptionbudgets` | `list` | 대상 Pod가 있는 네임스페이스 |
 
+이 권한만 담은 ClusterRole 예제는 [clusterrole.yaml](docs/examples/clusterrole.yaml)입니다. 대상 Pod가 있는 네임스페이스는 노드마다 달라 미리 정할 수 없으므로, ClusterRoleBinding으로 연결해 모든 네임스페이스의 조회를 허용합니다.
+
+ClusterRole과 ClusterRoleBinding을 만들 수 있는 관리자 계정으로 저장소 루트에서 예제를 적용합니다.
+
+```sh
+kubectl apply -f docs/examples/clusterrole.yaml
+```
+
+이어서 실행 주체의 종류에 맞는 명령 하나로 연결합니다. `alice`, `drainsim-users`, `ops:drainsim`은 실제 사용자, 그룹, `네임스페이스:ServiceAccount`로 바꿉니다.
+
+```sh
+# 사용자
+kubectl create clusterrolebinding drainsim --clusterrole=drainsim --user=alice
+# 그룹
+kubectl create clusterrolebinding drainsim --clusterrole=drainsim --group=drainsim-users
+# ServiceAccount
+kubectl create clusterrolebinding drainsim --clusterrole=drainsim --serviceaccount=ops:drainsim
+```
+
+RBAC 권한은 합산됩니다. 이미 관리자 역할이 있는 계정은 이 ClusterRole을 연결해도 권한이 줄지 않으므로, 다른 역할이 없는 계정에 연결합니다.
+
 폐기 가능한 kind 환경에서의 실행과 실제 drain 비교는 [로컬 Kubernetes 검증](docs/local-cluster.md)을 따릅니다.
 
 ---
