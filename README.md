@@ -63,13 +63,19 @@ kubeconfig의 실행 주체에는 다음 권한이 필요합니다. 권한 오�
 
 이 권한만 담은 ClusterRole 예제는 [clusterrole.yaml](docs/examples/clusterrole.yaml)입니다. 대상 Pod가 있는 네임스페이스는 노드마다 달라 미리 정할 수 없으므로, ClusterRoleBinding으로 연결해 모든 네임스페이스의 조회를 허용합니다.
 
-ClusterRole과 ClusterRoleBinding을 만들 수 있는 관리자 계정으로 저장소 루트에서 예제를 적용합니다.
+아래 명령은 ClusterRole과 ClusterRoleBinding을 만들 수 있는 관리자 계정으로 저장소 루트에서 실행합니다. 먼저 `drainsim` 역할을 가리키는 기존 연결이 남아 있는지 확인합니다.
+
+```sh
+kubectl get clusterrolebindings,rolebindings --all-namespaces -o wide
+```
+
+`ROLE` 열에 `ClusterRole/drainsim`이 있으면 역할을 만드는 즉시 그 연결의 계정에도 조회 권한이 생깁니다. 의도하지 않은 연결이 없으면 예제로 ClusterRole을 만듭니다.
 
 ```sh
 kubectl create -f docs/examples/clusterrole.yaml
 ```
 
-`AlreadyExists` 오류가 나면 같은 이름의 ClusterRole이 이미 있는 것이므로, 덮어쓰지 말고 그 역할의 용도와 연결된 계정을 먼저 확인합니다.
+의도하지 않은 연결이 있거나 `AlreadyExists` 오류가 나면 기존 역할을 덮어쓰거나 계정에 연결하지 않습니다. 예제의 `metadata.name`과 아래 명령의 바인딩 이름 및 `--clusterrole`을 겹치지 않는 같은 이름으로 바꿔 진행합니다.
 
 이어서 실행 주체의 종류에 맞는 명령 하나로 연결합니다. `alice`, `drainsim-users`, `ops:drainsim`은 실제 사용자, 그룹, `네임스페이스:ServiceAccount`로 바꿉니다.
 
