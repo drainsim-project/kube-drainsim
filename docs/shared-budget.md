@@ -52,7 +52,7 @@ kubectl drainsim drainsim-local-worker --kubeconfig "$drainsimKubeconfig" --cont
 
 `drainsim-lab`의 두 Pod 중 이름순으로 앞선 하나는 `evictable`, 나머지는 `no-budget`이어야 합니다. 후자의 이유에 `disruptionsAllowed=1, budget used by <먼저 예산을 사용한 Pod 이름>`이 표시되는지 확인합니다. kind의 DaemonSet Pod는 `skipped`이며 비교 대상 두 Pod와 구분합니다. 표와 JSON의 판정과 이유가 같고 종료 코드가 각각 0인지 확인합니다.
 
-현재 drainsim은 `--ignore-daemonsets`를 항상 켠 상태로 가정하므로 분석 명령에는 이 옵션을 전달하지 않습니다. 실제 drain에는 명시합니다. 해당 옵션을 입력받는 버전에서도 기본값 `true`로 같은 조건을 사용합니다.
+drainsim의 `--ignore-daemonsets` 기본값은 `true`이므로 분석 명령에서는 생략합니다. `kubectl drain`의 기본값은 `false`이므로 실제 drain에는 명시합니다.
 
 ## 첫 번째 drain: 예산 소진
 
