@@ -56,6 +56,7 @@ func TestTableEscapesReasonControlCharacters(t *testing.T) {
 		{name: "수직 탭과 폼 피드", reason: "a\vb\fc", want: `a\vb\fc`},
 		{name: "터미널 제어 문자", reason: "a\x1b[2Jb\x7fc\u0085d", want: `a\x1b[2Jb\x7fc\u0085d`},
 		{name: "글자 방향을 바꾸는 문자와 줄 구분 문자", reason: "a\u202eb\u2028c", want: `a\u202eb\u2028c`},
+		{name: "일반 공백과 전각 공백", reason: "a b\u3000c", want: `a b\u3000c`},
 		{name: "tabwriter가 특수하게 처리하는 0xff 바이트", reason: "a\xffb\tc", want: `a�b\tc`},
 	}
 	for _, tt := range tests {
