@@ -2,7 +2,7 @@
 
 [English](README.md) | 한국어
 
-노드를 drain하기 전에 어떤 Pod의 eviction이 PodDisruptionBudget(PDB) 때문에 거절되는지, 그 근거와 함께 설명하는 kubectl 플러그인입니다. `kubectl drainsim <node>`로 실행합니다. 클러스터는 조회만 하며 drain, cordon, 설정 변경은 하지 않습니다.
+노드를 drain하기 전에 `kubectl drainsim <node>`를 실행하면 PodDisruptionBudget(PDB) 때문에 퇴거가 어려운 Pod와 그 이유를 확인할 수 있습니다. drainsim은 클러스터를 조회만 하며 노드를 cordon하거나 drain하지 않습니다.
 
 ## 출력 예시
 
@@ -19,47 +19,47 @@ batch        report-7xk2p      undetermined  PDB report: status.observedGenerati
 
 | 결과 | 의미 |
 | --- | --- |
-| `evictable` | 지금 eviction이 허용됨 |
-| `no-budget` | 현재 PDB 예산이 부족해 eviction이 거절됨 |
-| `blocked` | PDB 설정 때문에 eviction이 거절됨. 정상 Pod가 `expectedPods`만큼 있어도 예산이 0이거나, PDB가 2개 이상 걸림 |
-| `needs-flag` | 표시한 `kubectl drain` 옵션이 없으면 drain이 Pod를 퇴거하기 전에 중단됨 |
-| `skipped` | drain이 건드리지 않음 |
-| `undetermined` | PDB 오류 상태이거나 판단할 근거가 부족함 |
+| `evictable` | PDB 규칙상 퇴거할 수 있을 것으로 예측 |
+| `no-budget` | 처음부터 PDB 허용량이 0이거나 다른 Pod에 예산을 먼저 배분해 남은 허용량이 없음 |
+| `blocked` | 정상 Pod 수가 `expectedPods`에 도달해도 허용량이 0이거나 여러 PDB가 같은 Pod를 선택함 |
+| `needs-flag` | `kubectl drain`을 실행할 때 `REASON` 열에 표시된 옵션이 필요함 |
+| `skipped` | `kubectl drain`의 퇴거 대상에서 제외됨 |
+| `undetermined` | PDB에 오류가 있거나 판단에 필요한 정보가 부족함 |
 
-- 판정은 Pod마다 따로 내립니다. `needs-flag`인 Pod가 하나라도 있으면 실제 drain은 어떤 Pod도 퇴거시키기 전에 중단됩니다.
-- `evictable`은 PDB가 막지 않는다는 뜻일 뿐, 전체 drain의 성공이나 서비스 가용성을 보장하지 않습니다.
-- `no-budget`과 `blocked`는 지금 거절되는 근거를 설명합니다. 예산이 언제 회복될지는 판단하지 않습니다.
+drainsim은 Pod별로 결과를 표시합니다. `needs-flag`가 하나라도 있으면 `kubectl drain`은 첫 Pod를 퇴거하기 전에 중단됩니다.
 
-자세한 판단 규칙과 JSON 출력 예시는 [설계와 범위](docs/design.md)에 있습니다.
+`evictable`이어도 drain 전체의 성공이나 서비스 가용성을 보장할 수는 없습니다. `no-budget`과 `blocked`는 현재 퇴거가 어려운 이유를 보여 줍니다. 예산 회복 시점은 예측하지 않습니다.
+
+자세한 판정 기준과 JSON 출력 예시는 [설계와 범위](docs/design.md)를 참고하세요.
 
 ---
 
 ## 서버 dry-run과의 차이
 
-`kubectl drain --dry-run=server`도 PDB를 확인합니다. 다만 어떤 PDB가 왜 막는지는 알려 주지 않고, 조회 외의 권한도 필요합니다.
+`kubectl drain --dry-run=server`도 PDB를 확인하지만 기본 오류 메시지에는 PDB 이름과 허용량이 나오지 않습니다. drainsim은 조회 권한만으로 두 정보를 모두 보여 줍니다.
 
 | 조건 | `kubectl drain --dry-run=server` | `kubectl drainsim` |
 | --- | --- | --- |
-| 처음부터 PDB 허용량이 0일 때 | HTTP 429가 계속되면 기본 5초 간격으로 재시도. `--timeout`이 없으면 끝나지 않을 수 있음. 기본 오류 출력에 PDB 이름 없음 | 재시도 없이 PDB 이름과 판단 수치 표시 |
-| 조회 외에 필요한 권한 | 노드를 새로 cordon할 때 `nodes`의 `patch`, 퇴거를 요청할 때 `pods/eviction`의 `create` | 없음. [조회 권한](#조회-권한)의 ClusterRole로 실행 |
+| 처음부터 PDB 허용량이 0일 때 | 기본 설정에서는 HTTP 429를 받으면 5초 후 재시도. `--timeout`을 지정하지 않으면 재시도가 끝나지 않을 수 있음 | 재시도 없이 PDB 이름과 허용량 표시 |
+| 조회 외에 필요한 권한 | 아직 cordon하지 않은 노드에는 `nodes`의 `patch`, 퇴거 요청에는 `pods/eviction`의 `create` | 없음. [조회 권한](#조회-권한)만 필요 |
 
-이 표와 다음 표는 모두 `--ignore-daemonsets --delete-emptydir-data --force=false`를 기준으로 합니다.
+두 비교 모두 `--ignore-daemonsets --delete-emptydir-data --force=false`를 사용했습니다.
 
 ### PDB 하나를 공유하는 Pod
 
-같은 노드의 Ready Pod 2개가 PDB 하나(`disruptionsAllowed=1`)를 공유할 때의 결과입니다.
+같은 노드에 있는 Ready 상태의 Pod 2개가 PDB 하나를 공유합니다. 현재 이 PDB가 허용하는 퇴거는 1건입니다(`disruptionsAllowed=1`).
 
 | 비교 대상 | 예산 회복 전 결과 | 남은 허용량 |
 | --- | --- | --- |
-| 서버 dry-run | 2건 승인(HTTP 201) | 1 |
-| drainsim | `evictable` 1개, `no-budget` 1개. 예산을 먼저 배분한 Pod 이름 표시 | 1 |
-| 실제 drain | 1건 승인(HTTP 201), 1건 거절(HTTP 429) | 0 |
+| 서버 dry-run | 2건 모두 승인(HTTP 201) | 1 |
+| drainsim | `evictable` 1개, `no-budget` 1개. `REASON` 열에 예산을 먼저 사용한 Pod 이름 표시 | 1 |
+| 실제 `kubectl drain` | 1건 승인(HTTP 201), 1건 거절(HTTP 429) | 0 |
 
-서버 dry-run은 각 요청을 따로 평가하고 예산 차감을 저장하지 않으므로 두 Pod를 모두 승인합니다. 실제 drain에서는 먼저 승인된 요청이 예산을 쓰므로, 나머지 요청은 예산이 회복될 때까지 거절됩니다.
+서버 dry-run은 각 요청을 따로 평가하고 예산 차감 내역을 저장하지 않습니다. 두 요청 모두 허용량이 1인 상태에서 승인되는 이유입니다. 실제 drain에서는 첫 퇴거가 예산을 소진하므로 허용량이 회복될 때까지 다음 요청이 거절됩니다.
 
-drainsim은 예산을 Pod 이름순으로 배분하므로 실제로 먼저 승인되는 Pod와 다를 수 있습니다. API 서버만 따로 실행한 실험에서 승인 건수는 5회 모두 예측과 같았지만, 3회는 승인된 순서가 달랐습니다.
+drainsim은 Pod 이름순으로 예산을 배분합니다. 격리된 API 서버에서 5회 실험한 결과, 승인 건수는 매번 예측과 일치했습니다. 다만 그중 3회는 API 서버가 다른 Pod의 퇴거를 먼저 승인했습니다.
 
-예산이 회복되면 거절된 Pod의 drain도 이어질 수 있습니다. 여유 노드가 있던 v1.34.11 kind 클러스터에서는 1건이 거절된 뒤 재시도해 6.6초 만에 drain이 끝났습니다.
+예산이 회복되면 drain을 계속할 수 있습니다. 여유 노드가 있던 v1.34.11 kind 클러스터에서는 kubectl이 거절된 퇴거 요청을 다시 보냈고, 전체 drain에 6.6초가 걸렸습니다.
 
 ---
 
@@ -77,7 +77,7 @@ drainsim은 예산을 Pod 이름순으로 배분하므로 실제로 먼저 승�
 
 **Bash (Linux 또는 macOS)**
 
-1. 운영체제와 아키텍처에 맞는 파일과 체크섬을 임시 디렉터리에 내려받습니다.
+1. 새 임시 디렉터리에 플랫폼에 맞는 압축 파일과 `checksums.txt`를 내려받습니다.
 
    ```bash
    cd "$(mktemp -d)"
@@ -89,7 +89,7 @@ drainsim은 예산을 Pod 이름순으로 배분하므로 실제로 먼저 승�
    curl -fLO "$url/checksums.txt"
    ```
 
-2. 체크섬을 확인합니다. `OK`가 나오지 않으면 설치하지 않습니다.
+2. 체크섬을 확인합니다. `OK`가 나올 때만 다음 단계로 넘어갑니다.
 
    Linux:
 
@@ -103,7 +103,7 @@ drainsim은 예산을 Pod 이름순으로 배분하므로 실제로 먼저 승�
    grep " $file\$" checksums.txt | shasum -a 256 -c -
    ```
 
-3. 실행 파일을 꺼내 PATH에 등록합니다.
+3. 압축을 풀고 실행 파일이 있는 디렉터리를 PATH에 추가합니다.
 
    ```bash
    tar -xzf "$file" kubectl-drainsim
@@ -114,50 +114,55 @@ drainsim은 예산을 Pod 이름순으로 배분하므로 실제로 먼저 승�
 
 **PowerShell (Windows)**
 
-1. 파일과 체크섬을 임시 디렉터리에 내려받습니다.
+아래 코드를 한 번에 실행합니다. 매번 새 임시 폴더를 사용하며, 다운로드나 체크섬 검증, 압축 해제에 실패하면 설치를 중단합니다.
 
-   ```powershell
-   $work = Join-Path ([IO.Path]::GetTempPath()) "drainsim-v0.1.0"
-   New-Item -ItemType Directory -Path $work -Force | Out-Null
-   Set-Location $work
-   $file = "kubectl-drainsim_windows_amd64.zip"
-   $url = "https://github.com/drainsim-project/kube-drainsim/releases/download/v0.1.0"
-   Invoke-WebRequest -UseBasicParsing "$url/$file" -OutFile $file
-   Invoke-WebRequest -UseBasicParsing "$url/checksums.txt" -OutFile checksums.txt
-   ```
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $work = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $work | Out-Null
 
-2. 체크섬을 확인합니다. `True`가 나오지 않으면 설치하지 않습니다.
+    $url = "https://github.com/drainsim-project/kube-drainsim/releases/download/v0.1.0"
+    $file = "kubectl-drainsim_windows_amd64.zip"
+    $archive = Join-Path $work $file
+    $checksums = Join-Path $work "checksums.txt"
+    Invoke-WebRequest -UseBasicParsing "$url/$file" -OutFile $archive
+    Invoke-WebRequest -UseBasicParsing "$url/checksums.txt" -OutFile $checksums
 
-   ```powershell
-   $expected = ((Get-Content checksums.txt | Where-Object { $_.EndsWith(" $file") }) -split " ")[0]
-   (Get-FileHash $file -Algorithm SHA256).Hash -eq $expected
-   ```
+    $pattern = '^[0-9a-f]{64}\s+\*?' + [regex]::Escape($file) + '$'
+    $entries = @(Get-Content -LiteralPath $checksums | Where-Object { $_ -match $pattern })
+    if ($entries.Count -ne 1) { throw "Expected one checksum for $file" }
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $entries[0].Substring(0, 64)) {
+        throw "Checksum mismatch for $file"
+    }
 
-3. 실행 파일을 꺼내 PATH에 등록합니다.
+    $out = Join-Path $work "extracted"
+    Expand-Archive -LiteralPath $archive -DestinationPath $out
+    $exe = Join-Path $out "kubectl-drainsim.exe"
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing kubectl-drainsim.exe" }
 
-   ```powershell
-   $drainsimBin = Join-Path $env:LOCALAPPDATA "drainsim\bin"
-   New-Item -ItemType Directory -Path $drainsimBin -Force | Out-Null
-   Expand-Archive $file -DestinationPath extracted -Force
-   Copy-Item (Join-Path extracted "kubectl-drainsim.exe") $drainsimBin -Force
-   $env:PATH = "$drainsimBin;$env:PATH"
-   ```
+    $drainsimBin = Join-Path $env:LOCALAPPDATA "drainsim\bin"
+    New-Item -ItemType Directory -Path $drainsimBin -Force | Out-Null
+    Copy-Item -LiteralPath $exe -Destination $drainsimBin -Force
+    $env:PATH = "$drainsimBin;$env:PATH"
+}
+```
 
-macOS 실행 파일에는 Apple Developer ID 서명이 없어 첫 실행이 제한될 수 있습니다. 이때는 아래 `go install`을 권장합니다.
+macOS용 실행 파일에는 Apple Developer ID 서명이 없어 첫 실행이 차단될 수 있습니다. 이 경우 아래 `go install` 명령으로 설치하세요.
 
 ### go install
 
-Go 1.27.5 이상이 필요합니다. Go 1.21 이상은 기본 설정에서 필요한 버전을 자동으로 내려받습니다.
+빌드에는 Go 1.27.5 이상이 필요합니다. 기본 설정을 사용하는 Go 1.21 이상에서는 필요한 버전을 자동으로 내려받습니다.
 
 ```sh
 go install github.com/drainsim-project/kube-drainsim/cmd/kubectl-drainsim@v0.1.0
 ```
 
-실행 파일은 `GOBIN`에 설치되며, 설정하지 않았다면 `go env GOPATH`가 출력하는 경로의 `bin`에 설치됩니다. 이 디렉터리가 PATH에 있어야 합니다.
+`GOBIN`을 PATH에 추가합니다. `GOBIN`을 따로 설정하지 않았다면 `go env GOPATH`로 확인한 경로 아래의 `bin` 디렉터리를 추가합니다.
 
 ### 소스 빌드
 
-Go와 kubectl을 준비하고 저장소 루트에서 빌드합니다. Go 버전과 개발 도구는 [개발 환경](docs/development.md)을 따릅니다.
+Go와 kubectl을 준비한 뒤 저장소 루트에서 빌드합니다. 필요한 도구와 버전은 [개발 환경](docs/development.md)을 참고하세요.
 
 Bash (Linux 또는 macOS):
 
@@ -176,7 +181,7 @@ go build -o (Join-Path $drainsimBin "kubectl-drainsim.exe") ./cmd/kubectl-drains
 $env:PATH = "$drainsimBin;$env:PATH"
 ```
 
-위에서 설정한 PATH는 현재 터미널에만 적용됩니다. 새 터미널에서도 실행하려면 해당 디렉터리를 PATH에 등록합니다. 설치한 뒤 `kubectl drainsim --help`가 실행되는지 확인합니다.
+설치 후 `kubectl drainsim --help`로 실행을 확인합니다. 위 명령으로 변경한 PATH는 현재 터미널에만 적용됩니다. 새 터미널에서도 사용하려면 설치 디렉터리를 PATH에 영구 등록하세요.
 
 ---
 
@@ -191,9 +196,11 @@ kubectl drainsim --force worker-1 --delete-emptydir-data=false -o json
 kubectl drainsim worker-1 --ignore-daemonsets=false
 ```
 
-한 번에 노드 하나를 분석합니다. 기본 출력은 표이며 `-o json`으로 JSON을 선택합니다. `--kubeconfig`와 `--context`는 `drainsim` 뒤에 쓰며, 노드 이름 뒤에도 둘 수 있습니다. 생략하면 기존 kubeconfig 선택 규칙(`KUBECONFIG` 또는 기본 `~/.kube/config`)과 현재 context를 사용합니다.
+한 번에 노드 하나를 분석합니다. 기본 출력은 표입니다. JSON으로 보려면 `-o json`을 붙입니다.
 
-실제 drain에 사용할 조건에 맞춰 노드 이름 앞이나 뒤에 아래 옵션을 지정할 수 있습니다. 일부 기본값이 `kubectl drain`과 다르므로 주의합니다.
+`--kubeconfig`와 `--context`는 `drainsim` 뒤에 지정합니다. 노드 이름 앞뒤 어느 쪽에 써도 됩니다. 생략하면 `KUBECONFIG`에 지정된 설정의 현재 컨텍스트를 사용합니다. `KUBECONFIG`가 없으면 `~/.kube/config`를 읽습니다.
+
+아래 옵션 중 두 가지는 `kubectl drain`과 기본값이 다릅니다. 실제 drain에 사용할 조건에 맞춰 노드 이름 앞이나 뒤에 옵션을 지정합니다.
 
 | 옵션 | drainsim 기본값 | `kubectl drain` 기본값 |
 | --- | --- | --- |
@@ -201,56 +208,87 @@ kubectl drainsim worker-1 --ignore-daemonsets=false
 | `--delete-emptydir-data` | `true` | `false` |
 | `--ignore-daemonsets` | `true` | `false` |
 
-- `--force`를 켜면 컨트롤러가 없거나 소유자 DaemonSet이 삭제된 Pod도 나머지 필터와 PDB 규칙에 따라 분석합니다.
-- 실제 drain에 `--delete-emptydir-data`를 붙이지 않을 때는 `kubectl drainsim worker-1 --delete-emptydir-data=false`로 분석합니다.
-- 실제 drain에 `--ignore-daemonsets`를 붙이지 않을 때는 `kubectl drainsim worker-1 --ignore-daemonsets=false`로 분석합니다. 이때 소유자 DaemonSet이 존재하는 Pod는 `--force`를 켜도 `needs-flag`로 분류합니다.
+- `--force`를 켜면 컨트롤러가 없거나 소유자 DaemonSet이 삭제된 Pod에도 나머지 필터와 PDB 규칙을 적용합니다.
+- 실제 drain에서 `--delete-emptydir-data`를 생략한다면 `kubectl drainsim worker-1 --delete-emptydir-data=false`로 분석합니다.
+- `--ignore-daemonsets`를 생략한다면 `kubectl drainsim worker-1 --ignore-daemonsets=false`로 분석합니다. 이때 소유자 DaemonSet이 있는 Pod는 `--force`를 켜도 `needs-flag`로 표시됩니다. `Succeeded` 또는 `Failed` 상태의 Pod는 이 검사에서 제외됩니다.
 
-분석 결과는 표준 출력에 씁니다. `blocked` 같은 판정도 정상 분석 결과이므로 조회와 출력이 완료되면 종료 코드는 0입니다. 설정, 조회 또는 출력 오류는 표준 오류에 쓰고 0이 아닌 종료 코드로 끝납니다.
+drainsim은 분석 결과를 표준 출력에 씁니다. `blocked`인 Pod가 있어도 분석과 출력을 마치면 종료 코드는 0입니다. 설정, 조회 또는 출력 중 오류가 발생하면 표준 오류에 원인을 쓰고 0이 아닌 코드로 종료합니다.
 
 ---
 
 ## 조회 권한
 
-kubeconfig의 실행 주체에는 다음 권한이 필요합니다. 권한 오류나 통신 오류가 발생하면 분석을 중단합니다.
+drainsim은 kubeconfig에 지정된 계정으로 아래 리소스를 조회합니다. 권한이 부족하거나 통신 오류가 발생하면 분석을 중단합니다.
 
 | API 그룹 | 리소스 | 동작 | 범위 |
 | --- | --- | --- | --- |
 | 코어 (`""`) | `nodes` | `get` | 대상 노드, 클러스터 범위 |
 | 코어 (`""`) | `pods` | `list` | 모든 네임스페이스 |
-| `apps` | `daemonsets` | `get` | 대상 Pod의 소유자 DaemonSet이 있는 네임스페이스 |
-| `policy` | `poddisruptionbudgets` | `list` | 대상 Pod가 있는 네임스페이스 |
+| `apps` | `daemonsets` | `get` | 대상 노드의 Pod를 관리하는 DaemonSet이 있는 네임스페이스 |
+| `policy` | `poddisruptionbudgets` | `list` | 대상 노드의 Pod가 속한 네임스페이스 |
 
-이 네 가지 권한만 담은 ClusterRole을 [clusterrole.yaml](docs/examples/clusterrole.yaml)로 제공합니다. 노드에 어떤 네임스페이스의 Pod가 있을지 미리 알 수 없으므로 ClusterRoleBinding으로 연결해 모든 네임스페이스의 조회를 허용합니다. 허용한 권한은 drainsim뿐 아니라 그 계정으로 실행하는 다른 도구에도 적용됩니다.
+### 기존 권한 사용
 
-아래 순서대로 실행합니다. 역할과 바인딩을 모든 네임스페이스에서 조회하고 만들 수 있는 관리자 계정이 필요합니다.
+계정에 위 권한이 있다면 역할이나 바인딩을 새로 만들 필요 없이 `kubectl drainsim <node>`를 실행하면 됩니다.
 
-1. 사용할 이름이 비어 있는지 확인합니다.
+권한이 부족하다면 관리자에게 요청하세요. 관리자는 조직에서 쓰는 기존 역할 중 권한과 적용 범위가 맞는 역할을 계정에 연결할 수 있습니다.
+
+### 새 ClusterRole 구성 (선택 사항)
+
+적합한 역할이 없을 때는 클러스터 관리자가 [clusterrole.yaml](docs/examples/clusterrole.yaml)로 새 역할을 만들 수 있습니다. 이 파일에는 위 네 가지 조회 권한만 정의돼 있습니다. 대상 노드에 여러 네임스페이스의 Pod가 함께 배치될 수 있어 이 예제에서는 ClusterRoleBinding으로 모든 네임스페이스에 조회 권한을 부여합니다.
+
+같은 계정으로 실행하는 다른 도구에도 이 권한이 적용됩니다. 기존 권한도 유지되므로 위 네 가지 조회 권한만 부여하려면 다른 역할이 없는 전용 계정을 사용합니다.
+
+1. 역할과 바인딩에 쓸 이름이 이미 사용 중인지 확인합니다.
 
    ```sh
    kubectl get clusterroles
    kubectl get clusterrolebindings,rolebindings --all-namespaces -o wide
    ```
 
-   역할이나 ClusterRoleBinding의 이름이 `drainsim`이거나 `ROLE` 열에 `ClusterRole/drainsim`이 있으면 이미 쓰는 이름입니다. 이때는 기존 역할을 고치거나 연결하지 말고, 두 결과에 없는 새 이름을 정해 2단계에서 내려받는 파일의 `metadata.name`과 이후 명령의 역할 및 바인딩 이름에 똑같이 사용합니다. 역할 없이 바인딩만 남아 있어도 같은 이름의 역할을 만들면 그 바인딩의 계정에 바로 권한이 생깁니다.
+   이름이 `drainsim`인 ClusterRole이나 ClusterRoleBinding이 있거나 `ROLE` 열에 `ClusterRole/drainsim`이 보이면 기존 역할과 바인딩은 그대로 둡니다. 두 목록에 없는 새 이름을 골라 이후 명령에서 역할과 바인딩에 같은 이름을 사용합니다.
 
-   명령이 하나라도 실패하면 이름이 비어 있는지 알 수 없으므로 다음 단계로 넘어가지 않습니다.
+   역할이 삭제된 뒤에도 바인딩은 남아 있을 수 있습니다. 같은 이름으로 역할을 다시 만들면 기존 바인딩에 연결된 계정에 즉시 권한이 부여되므로 두 목록을 모두 확인합니다.
 
-2. ClusterRole 파일을 내려받아 이름과 권한을 확인합니다. Windows PowerShell에서는 `curl` 대신 `curl.exe`를 사용합니다.
+   두 명령 중 하나라도 실패하면 다음 단계로 넘어가지 않습니다.
 
-   ```sh
-   curl -fLO https://raw.githubusercontent.com/drainsim-project/kube-drainsim/v0.1.0/docs/examples/clusterrole.yaml
-   cat clusterrole.yaml
+2. 사용 중인 셸에 맞는 코드 블록 하나를 실행합니다. 새 임시 폴더에 ClusterRole 파일을 내려받아 내용을 표시합니다. 오류가 나거나 내용이 보이지 않으면 중단합니다.
+
+   Bash
+
+   ```bash
+   roleFile=''
+   roleDir=$(mktemp -d) &&
+     curl -fsSL https://raw.githubusercontent.com/drainsim-project/kube-drainsim/v0.1.0/docs/examples/clusterrole.yaml -o "$roleDir/clusterrole.yaml" &&
+     cat "$roleDir/clusterrole.yaml" &&
+     roleFile="$roleDir/clusterrole.yaml"
    ```
 
-3. ClusterRole을 만듭니다.
+   PowerShell
 
-   ```sh
-   kubectl create -f clusterrole.yaml
+   ```powershell
+   $roleFile = $null
+   $roleFile = & {
+       $ErrorActionPreference = 'Stop'
+       $dir = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+       New-Item -ItemType Directory -Path $dir | Out-Null
+       $yaml = Join-Path $dir "clusterrole.yaml"
+       $url = "https://raw.githubusercontent.com/drainsim-project/kube-drainsim/v0.1.0/docs/examples/clusterrole.yaml"
+       Invoke-WebRequest -UseBasicParsing $url -OutFile $yaml
+       Get-Content -LiteralPath $yaml | Out-Host
+       $yaml
+   }
    ```
 
-   `kubectl apply`는 같은 이름의 역할을 덮어쓸 수 있으므로 사용하지 않습니다. `AlreadyExists` 오류가 나면 1단계로 돌아가 다른 이름을 정합니다.
+3. 역할 이름과 권한을 확인합니다. 1단계에서 새 이름을 골랐다면 `$roleFile`이 가리키는 파일의 `metadata.name`을 수정합니다. 같은 터미널에서 다음 명령으로 역할을 만듭니다.
 
-4. 실행 주체의 종류에 맞는 명령 하나만 실행해 역할을 연결합니다. `alice`, `drainsim-users`, `ops:drainsim`은 실제 사용자, 그룹, `네임스페이스:ServiceAccount`로 바꿉니다.
+   ```sh
+   kubectl create -f "$roleFile"
+   ```
+
+   `kubectl apply`는 기존 역할을 덮어쓸 수 있으므로 사용하지 않습니다. `kubectl create`에서 `AlreadyExists` 오류가 나면 1단계로 돌아가 다른 이름을 고릅니다.
+
+4. 아래 세 명령 중 권한을 부여할 대상에 맞는 명령 하나만 실행합니다. `alice`, `drainsim-users`, `ops:drainsim`은 각각 실제 사용자, 그룹, `네임스페이스:ServiceAccount`로 바꿉니다.
 
    사용자:
 
@@ -270,34 +308,36 @@ kubeconfig의 실행 주체에는 다음 권한이 필요합니다. 권한 오�
    kubectl create clusterrolebinding drainsim --clusterrole=drainsim --serviceaccount=ops:drainsim
    ```
 
-RBAC 권한은 합산되므로 관리자 역할이 있는 계정에 연결해도 기존 권한은 줄지 않습니다. 최소 권한으로 실행하려면 다른 역할이 없는 계정을 사용합니다.
+### 권한 회수
 
-권한을 회수할 때는 바인딩을 삭제합니다. 역할까지 삭제하려면 1단계의 두 번째 명령으로 그 역할을 쓰는 다른 바인딩이 없는지 먼저 확인합니다.
+아래 명령으로 이 예제에서 직접 만든 ClusterRoleBinding만 삭제합니다. 다른 이름을 사용했다면 `drainsim`을 해당 이름으로 바꿉니다. 조직에서 관리하는 역할과 바인딩은 그대로 두고 관리자에게 권한 회수를 요청하세요.
 
 ```sh
 kubectl delete clusterrolebinding drainsim
 ```
 
+직접 만든 ClusterRole도 삭제하려면 1단계의 두 번째 명령을 다시 실행합니다. 이 역할을 참조하는 바인딩이 없을 때만 삭제합니다.
+
 ---
 
 ## 검증 범위
 
-판단 규칙은 Kubernetes v1.34의 eviction API와 `kubectl drain` 구현을 기준으로 합니다. v1.34의 공식 지원은 2026년 10월 27일에 종료됐습니다. 아래 환경에서 결과를 확인했으며, 다른 환경에서 같은 결과를 보장하지 않습니다.
+drainsim은 Kubernetes v1.34의 퇴거 API와 `kubectl drain` 동작을 기준으로 판정합니다. v1.34의 공식 지원은 2026년 10월 27일에 종료됐습니다. 아래 환경과 다른 조건에서는 결과가 달라질 수 있습니다.
 
-| 환경 | 확인한 내용 |
+| 환경 | 검증 항목 |
 | --- | --- |
-| kind v0.33.0, Kubernetes v1.34.11, kubectl v1.34.11 | [공유 예산의 소진과 회복, 실제 drain과의 비교](https://github.com/drainsim-project/kube-drainsim/pull/41), 서버 dry-run의 재시도와 필요한 권한 |
-| 따로 실행한 API 서버 v1.34.1, v1.35.0, v1.36.2, v1.37.0, v1.38.0과 etcd | PDB 하나를 공유하는 Pod 2개의 승인 건수. 컨트롤러와 스케줄러 없이 Pod와 PDB 상태를 직접 설정하고 버전마다 한 번씩 확인 |
-| kind v0.33.0, Kubernetes v1.37.0, kubectl v1.38.0 | 아래 통합 테스트, 서버 dry-run에 필요한 권한 |
+| kind v0.33.0, Kubernetes v1.34.11, kubectl v1.34.11 | [실제 drain 중 공유 예산 소진과 회복](https://github.com/drainsim-project/kube-drainsim/pull/41), 서버 dry-run의 재시도와 필요 권한 |
+| 격리된 API 서버 v1.34.1, v1.35.0, v1.36.2, v1.37.0, v1.38.0과 etcd | PDB를 공유하는 Pod 2개의 퇴거 승인 건수. 컨트롤러와 스케줄러 없이 Pod와 PDB 상태를 직접 설정해 버전별로 한 번씩 검증 |
+| kind v0.33.0, Kubernetes v1.37.0, kubectl v1.38.0 | 아래 통합 테스트와 서버 dry-run에 필요한 권한 |
 
-Kubernetes v1.37.0 통합 테스트는 [공유 PDB 예산 비교](docs/shared-budget.md)의 순서를 따랐고, 2026년 12월 31일에 실행했습니다.
+2026년 12월 31일, Kubernetes v1.37.0에서 [공유 PDB 예산 비교](docs/shared-budget.md) 시나리오를 검증했습니다. 모든 단계에서 kubectl v1.38.0을 사용했습니다. 첫 drain 직전과 예산이 소진된 뒤에 서버 dry-run을 한 번씩 추가했습니다.
 
 | 단계 | 결과 |
 | --- | --- |
-| 1. 최초 분석(허용량 1) | drainsim은 `evictable` 1개, `no-budget` 1개로 예측. 서버 dry-run은 2건을 모두 승인했고 허용량은 1로 유지 |
-| 2. 첫 번째 drain(`--timeout=30s`) | 1건 승인, 1건은 PDB 위반으로 거절돼 30초 뒤 종료 코드 1로 종료. 대체 Pod는 Pending, 허용량은 0. 승인 건수는 예측과 같았고, 승인된 Pod는 이름순 배분과 달랐음 |
-| 3. 서버 dry-run(`--timeout=15s`, 허용량 0) | 5초 간격으로 재시도하다 15초 뒤 종료 코드 1로 종료. 기본 오류 출력에 PDB 이름 없음. 같은 상태에서 drainsim은 PDB 이름과 `disruptionsAllowed=0, desiredHealthy=1 < expectedPods=2`를 표시하고 바로 종료 |
-| 4. 예산 회복과 두 번째 drain | 두 번째 worker의 cordon을 해제하자 대체 Pod가 Ready가 되고 허용량이 1로 회복. 남은 Pod의 판정이 `evictable`로 바뀌었고 두 번째 drain은 종료 코드 0으로 완료 |
+| 1. 최초 분석(허용량 1) | drainsim은 `evictable` 1개와 `no-budget` 1개로 예측했습니다. 서버 dry-run은 두 요청을 모두 승인했고 허용량은 1로 유지됐습니다. |
+| 2. 첫 번째 drain(`--timeout=30s`) | 1건은 승인되고 1건은 PDB 위반으로 거절됐습니다. 승인 건수는 예측과 같았지만 퇴거된 Pod는 달랐습니다. 대체 Pod는 Pending 상태로 남았고 허용량은 0이 됐습니다. kubectl은 30초 후 코드 1로 종료했습니다. |
+| 3. 서버 dry-run(`--timeout=15s`, 허용량 0) | kubectl은 5초마다 재시도하다 15초 후 코드 1로 종료했습니다. 기본 오류 메시지에는 PDB 이름이 없었습니다. drainsim은 같은 상태에서 PDB 이름과 `disruptionsAllowed=0, desiredHealthy=1 < expectedPods=2`를 바로 표시했습니다. |
+| 4. 예산 회복과 두 번째 drain | 두 번째 worker의 cordon을 해제하자 대체 Pod가 Ready 상태가 되고 허용량이 1로 회복됐습니다. drainsim은 남은 Pod를 `evictable`로 판정했고 두 번째 drain은 코드 0으로 종료했습니다. |
 
 ---
 
@@ -319,7 +359,7 @@ Kubernetes v1.37.0 통합 테스트는 [공유 PDB 예산 비교](docs/shared-bu
 
 - 버그: [버그 제보 양식](https://github.com/drainsim-project/kube-drainsim/issues/new?template=bug_report.yml)으로 알려 주세요.
 - 보안 취약점: 공개 이슈 대신 [비공개 취약점 신고](https://github.com/drainsim-project/kube-drainsim/security/advisories/new)로 알려 주세요.
-- 이 저장소는 팀 프로젝트이며 외부 기여는 받지 않습니다. 팀의 작업은 [Issues](https://github.com/drainsim-project/kube-drainsim/issues)에서 관리합니다.
+- 이 프로젝트는 외부 기여를 받지 않습니다. 팀의 작업은 [Issues](https://github.com/drainsim-project/kube-drainsim/issues)에서 관리합니다.
 
 ---
 

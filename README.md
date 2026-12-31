@@ -2,7 +2,7 @@
 
 English | [한국어](README.ko.md)
 
-A kubectl plugin that shows which Pods on a node would be refused eviction by a PodDisruptionBudget (PDB), and why, before you drain the node. Run it as `kubectl drainsim <node>`. It only reads from the cluster: it never drains, cordons, or changes any configuration.
+`kubectl drainsim <node>` shows which Pod evictions a PodDisruptionBudget (PDB) might block and why. It only reads cluster data and never cordons or drains the node.
 
 ## Example output
 
@@ -19,47 +19,47 @@ batch        report-7xk2p      undetermined  PDB report: status.observedGenerati
 
 | Result | Meaning |
 | --- | --- |
-| `evictable` | Eviction is allowed right now |
-| `no-budget` | Eviction is refused because the PDB has no budget left at the moment |
-| `blocked` | Eviction is refused because of the PDB configuration: the budget is 0 even when all `expectedPods` are healthy, or more than one PDB selects the Pod |
-| `needs-flag` | Without the `kubectl drain` flag shown, drain stops before evicting any Pod |
-| `skipped` | drain leaves the Pod alone |
-| `undetermined` | The PDB is in an error state, or there is not enough information to decide |
+| `evictable` | No PDB blocks the eviction in this simulation |
+| `no-budget` | The budget was zero to begin with, or other Pods used it up in the simulation |
+| `blocked` | The PDB allows no disruptions even when all `expectedPods` are healthy, or multiple PDBs select the Pod |
+| `needs-flag` | `kubectl drain` requires the flag shown in the `REASON` column |
+| `skipped` | `kubectl drain` skips this Pod |
+| `undetermined` | The PDB reports an error or there is too little information to predict the outcome |
 
-- Each Pod is judged separately. If any Pod is `needs-flag`, the real drain stops before it evicts any Pod.
-- `evictable` only means that no PDB blocks the Pod. It does not guarantee that the whole drain succeeds or that your service stays available.
-- `no-budget` and `blocked` explain why eviction is refused right now. drainsim does not predict when the budget will recover.
+drainsim evaluates each Pod individually. If any Pod is marked `needs-flag`, `kubectl drain` stops before the first eviction.
 
-The full decision rules and a JSON output example are in [Design and scope](docs/design.md) (in Korean).
+An `evictable` result does not guarantee a successful drain or uninterrupted service. For `no-budget` and `blocked`, drainsim explains what prevents eviction. It does not predict when the budget will recover.
+
+See [Design and scope](docs/design.md) (in Korean) for the full rules and sample JSON output.
 
 ---
 
 ## How it differs from a server dry run
 
-`kubectl drain --dry-run=server` also checks PDBs. However, it does not tell you which PDB is blocking or why, and it needs more than read access.
+`kubectl drain --dry-run=server` checks PDBs, but its default error message omits the PDB name and budget. drainsim shows both using read-only access.
 
 | Case | `kubectl drain --dry-run=server` | `kubectl drainsim` |
 | --- | --- | --- |
-| The PDB allows 0 disruptions from the start | Retries every 5 seconds by default while it keeps getting HTTP 429. Without `--timeout` it may never finish. The default error output does not name the PDB | Shows the PDB name and the values behind the decision, without retrying |
-| Permissions beyond read access | `patch` on `nodes` to cordon a node that is not cordoned yet, and `create` on `pods/eviction` to request evictions | None. Runs with the ClusterRole in [Permissions](#permissions) |
+| The PDB starts with zero disruptions allowed | By default, kubectl waits 5 seconds after each HTTP 429 before retrying. Without `--timeout`, retries can continue indefinitely | Shows the PDB name and budget without retrying |
+| Permissions beyond read access | `patch` on `nodes` unless the node is already cordoned, and `create` on `pods/eviction` to request evictions | None. See [Permissions](#permissions) |
 
-Both this table and the next one assume `--ignore-daemonsets --delete-emptydir-data --force=false`.
+Both comparisons use `--ignore-daemonsets --delete-emptydir-data --force=false`.
 
 ### Pods that share one PDB
 
-This is what happens when two Ready Pods on the same node share one PDB with `disruptionsAllowed=1`.
+Two Ready Pods on the same node share a PDB with one eviction available (`disruptionsAllowed=1`).
 
-| Compared | Result before the budget recovers | Disruptions still allowed |
+| Operation | Result before the budget recovers | Remaining budget |
 | --- | --- | --- |
-| Server dry run | 2 approved (HTTP 201) | 1 |
-| drainsim | 1 `evictable`, 1 `no-budget`, with the name of the Pod that was given the budget first | 1 |
-| Real drain | 1 approved (HTTP 201), 1 refused (HTTP 429) | 0 |
+| Server dry run | Both requests succeed (HTTP 201) | 1 |
+| drainsim | 1 `evictable`, 1 `no-budget`. The `REASON` column names the Pod that used the budget in the simulation | 1 |
+| `kubectl drain` | 1 request succeeds (HTTP 201), 1 is denied (HTTP 429) | 0 |
 
-A server dry run evaluates each request on its own and does not save the budget it would use, so it approves both Pods. In a real drain, the first approved request uses up the budget, and the other one is refused until the budget recovers.
+A server dry run evaluates each request separately and leaves the budget unchanged. Both requests see one available disruption. During a drain, the first successful eviction uses that allowance, so the API server rejects the next request until the budget recovers.
 
-drainsim assigns the budget in order of Pod name, so the Pod that is actually approved first can be a different one. In an experiment that ran only the API server, the number of approvals matched the prediction in all 5 runs, but the order differed in 3 of them.
+drainsim allocates the shared budget in Pod name order. In 5 tests with isolated API servers, it correctly predicted the number of successful evictions every time. In 3 of those tests, the API server approved a different Pod first.
 
-Once the budget recovers, the drain can continue with the Pod that was refused. In a v1.34.11 kind cluster with a spare node, one eviction was refused, then retried, and the drain finished in 6.6 seconds.
+When the budget recovers, the drain can continue. In a v1.34.11 kind cluster with a spare node, kubectl retried one rejected eviction. The entire drain took 6.6 seconds.
 
 ---
 
@@ -77,7 +77,7 @@ Download the archive for your platform from the [v0.1.0 release](https://github.
 
 **Bash (Linux or macOS)**
 
-1. Download the archive for your OS and architecture, and the checksums, to a temporary directory.
+1. Download the archive and `checksums.txt` to a new temporary directory.
 
    ```bash
    cd "$(mktemp -d)"
@@ -89,7 +89,7 @@ Download the archive for your platform from the [v0.1.0 release](https://github.
    curl -fLO "$url/checksums.txt"
    ```
 
-2. Verify the checksum. Do not install the file unless this prints `OK`.
+2. Verify the checksum. Continue only if the result is `OK`.
 
    Linux:
 
@@ -103,7 +103,7 @@ Download the archive for your platform from the [v0.1.0 release](https://github.
    grep " $file\$" checksums.txt | shasum -a 256 -c -
    ```
 
-3. Extract the binary and add it to your PATH.
+3. Extract the binary and add its directory to your PATH.
 
    ```bash
    tar -xzf "$file" kubectl-drainsim
@@ -114,50 +114,55 @@ Download the archive for your platform from the [v0.1.0 release](https://github.
 
 **PowerShell (Windows)**
 
-1. Download the archive and the checksums to a temporary directory.
+Run this block as a single command. It uses a fresh temporary directory and stops if the download, checksum verification, or extraction fails.
 
-   ```powershell
-   $work = Join-Path ([IO.Path]::GetTempPath()) "drainsim-v0.1.0"
-   New-Item -ItemType Directory -Path $work -Force | Out-Null
-   Set-Location $work
-   $file = "kubectl-drainsim_windows_amd64.zip"
-   $url = "https://github.com/drainsim-project/kube-drainsim/releases/download/v0.1.0"
-   Invoke-WebRequest -UseBasicParsing "$url/$file" -OutFile $file
-   Invoke-WebRequest -UseBasicParsing "$url/checksums.txt" -OutFile checksums.txt
-   ```
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $work = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $work | Out-Null
 
-2. Verify the checksum. Do not install the file unless this prints `True`.
+    $url = "https://github.com/drainsim-project/kube-drainsim/releases/download/v0.1.0"
+    $file = "kubectl-drainsim_windows_amd64.zip"
+    $archive = Join-Path $work $file
+    $checksums = Join-Path $work "checksums.txt"
+    Invoke-WebRequest -UseBasicParsing "$url/$file" -OutFile $archive
+    Invoke-WebRequest -UseBasicParsing "$url/checksums.txt" -OutFile $checksums
 
-   ```powershell
-   $expected = ((Get-Content checksums.txt | Where-Object { $_.EndsWith(" $file") }) -split " ")[0]
-   (Get-FileHash $file -Algorithm SHA256).Hash -eq $expected
-   ```
+    $pattern = '^[0-9a-f]{64}\s+\*?' + [regex]::Escape($file) + '$'
+    $entries = @(Get-Content -LiteralPath $checksums | Where-Object { $_ -match $pattern })
+    if ($entries.Count -ne 1) { throw "Expected one checksum for $file" }
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $entries[0].Substring(0, 64)) {
+        throw "Checksum mismatch for $file"
+    }
 
-3. Extract the binary and add it to your PATH.
+    $out = Join-Path $work "extracted"
+    Expand-Archive -LiteralPath $archive -DestinationPath $out
+    $exe = Join-Path $out "kubectl-drainsim.exe"
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing kubectl-drainsim.exe" }
 
-   ```powershell
-   $drainsimBin = Join-Path $env:LOCALAPPDATA "drainsim\bin"
-   New-Item -ItemType Directory -Path $drainsimBin -Force | Out-Null
-   Expand-Archive $file -DestinationPath extracted -Force
-   Copy-Item (Join-Path extracted "kubectl-drainsim.exe") $drainsimBin -Force
-   $env:PATH = "$drainsimBin;$env:PATH"
-   ```
+    $drainsimBin = Join-Path $env:LOCALAPPDATA "drainsim\bin"
+    New-Item -ItemType Directory -Path $drainsimBin -Force | Out-Null
+    Copy-Item -LiteralPath $exe -Destination $drainsimBin -Force
+    $env:PATH = "$drainsimBin;$env:PATH"
+}
+```
 
-The macOS binaries are not signed with an Apple Developer ID, so macOS may block the first run. If that happens, use `go install` below.
+macOS may block the first launch because the binaries lack an Apple Developer ID signature. If that happens, use `go install` below.
 
 ### go install
 
-Requires Go 1.27.5 or later. With default settings, Go 1.21 or later downloads the required version automatically.
+Building the plugin requires Go 1.27.5 or later. By default, Go 1.21 and later can download the required toolchain automatically.
 
 ```sh
 go install github.com/drainsim-project/kube-drainsim/cmd/kubectl-drainsim@v0.1.0
 ```
 
-The binary is installed in `GOBIN` or, if that is not set, in the `bin` directory under the path that `go env GOPATH` prints. That directory must be in your PATH.
+Go installs the binary in `GOBIN`. If `GOBIN` is unset, it uses the `bin` directory under the path returned by `go env GOPATH`. Add the installation directory to your PATH.
 
 ### Build from source
 
-You need Go and kubectl. Run the build from the repository root. For the Go version and development tools, see [Development environment](docs/development.md) (in Korean).
+Install Go and kubectl, then build from the repository root. See [Development environment](docs/development.md) (in Korean) for tool versions.
 
 Bash (Linux or macOS):
 
@@ -176,7 +181,7 @@ go build -o (Join-Path $drainsimBin "kubectl-drainsim.exe") ./cmd/kubectl-drains
 $env:PATH = "$drainsimBin;$env:PATH"
 ```
 
-The PATH set above applies only to the current terminal. To use the plugin in new terminals, add the directory to your PATH permanently. After installing, check that `kubectl drainsim --help` runs.
+Run `kubectl drainsim --help` to verify the installation. The PATH changes above apply only to the current shell. For future sessions, add the installation directory to your PATH permanently.
 
 ---
 
@@ -191,9 +196,11 @@ kubectl drainsim --force worker-1 --delete-emptydir-data=false -o json
 kubectl drainsim worker-1 --ignore-daemonsets=false
 ```
 
-drainsim analyzes one node at a time. It prints a table by default, and `-o json` selects JSON. Put `--kubeconfig` and `--context` after `drainsim`; they can also follow the node name. If you omit them, drainsim uses the usual kubeconfig rules (`KUBECONFIG` or the default `~/.kube/config`) and the current context.
+drainsim analyzes one node at a time. It prints a table by default. Use `-o json` for JSON output.
 
-To match the conditions of your real drain, set the flags below before or after the node name. Note that some defaults differ from `kubectl drain`.
+Pass `--kubeconfig` and `--context` after `drainsim`, before or after the node name. By default, drainsim uses the current context from the files listed in `KUBECONFIG`. If `KUBECONFIG` is unset, it reads `~/.kube/config`.
+
+Two flags have different defaults in drainsim and `kubectl drain`. Set them to match the drain you plan to run. Flags can go before or after the node name.
 
 | Flag | drainsim default | `kubectl drain` default |
 | --- | --- | --- |
@@ -201,56 +208,87 @@ To match the conditions of your real drain, set the flags below before or after 
 | `--delete-emptydir-data` | `true` | `false` |
 | `--ignore-daemonsets` | `true` | `false` |
 
-- With `--force`, Pods that have no controller, or whose owner DaemonSet was deleted, are also checked against the remaining filters and the PDB rules.
-- If your real drain will not use `--delete-emptydir-data`, analyze with `kubectl drainsim worker-1 --delete-emptydir-data=false`.
-- If your real drain will not use `--ignore-daemonsets`, analyze with `kubectl drainsim worker-1 --ignore-daemonsets=false`. Pods whose owner DaemonSet exists are then `needs-flag`, even with `--force`.
+- `--force` lets drainsim continue checking Pods that have no controller or whose DaemonSet was deleted. The remaining filters and PDB rules still apply.
+- If you plan to omit `--delete-emptydir-data` from the drain, run `kubectl drainsim worker-1 --delete-emptydir-data=false`.
+- If you plan to omit `--ignore-daemonsets`, run `kubectl drainsim worker-1 --ignore-daemonsets=false`. Even with `--force`, drainsim reports `needs-flag` for Pods managed by an existing DaemonSet, except those in the `Succeeded` or `Failed` phase.
 
-Results go to standard output. Decisions such as `blocked` are normal results, so the exit code is 0 once the cluster has been read and the output has been written. Configuration, read, and output errors go to standard error with a nonzero exit code.
+drainsim writes results to standard output and exits with code 0 on success, even if a Pod is `blocked`. Configuration, API, or output errors go to standard error and cause a nonzero exit code.
 
 ---
 
 ## Permissions
 
-The identity in your kubeconfig needs the permissions below. drainsim stops the analysis if it gets a permission or connection error.
+drainsim uses the credentials in your kubeconfig to read the resources below. A permission or connection error stops the analysis.
 
 | API group | Resource | Verb | Scope |
 | --- | --- | --- | --- |
 | core (`""`) | `nodes` | `get` | The target node, cluster-scoped |
 | core (`""`) | `pods` | `list` | All namespaces |
-| `apps` | `daemonsets` | `get` | Namespaces that contain the owner DaemonSets of the target Pods |
-| `policy` | `poddisruptionbudgets` | `list` | Namespaces that contain the target Pods |
+| `apps` | `daemonsets` | `get` | Namespaces of the DaemonSets that own Pods on the node |
+| `policy` | `poddisruptionbudgets` | `list` | Namespaces with Pods on the node |
 
-[clusterrole.yaml](docs/examples/clusterrole.yaml) defines a ClusterRole with only these four permissions. You cannot know in advance which namespaces the Pods on a node belong to, so bind the role with a ClusterRoleBinding to allow reads in all namespaces. The permissions apply to every tool that runs as that account, not only to drainsim.
+### Use existing permissions
 
-Follow the steps below in order. You need an administrator account that can list and create roles and bindings in all namespaces.
+If your account already has these permissions, you can run `kubectl drainsim <node>` without creating a role or binding.
 
-1. Check that the name you want is free.
+If you need additional access, ask your administrator to review your organization’s existing roles and bind one that grants the required permissions at the right scope.
+
+### Create a ClusterRole (optional)
+
+If no existing role fits, a cluster administrator can create one from [clusterrole.yaml](docs/examples/clusterrole.yaml). The file defines only the four read permissions above. Because Pods from any namespace can run on the target node, this example uses a ClusterRoleBinding to grant those permissions across all namespaces.
+
+The account keeps its existing permissions. All tools that use it gain the new permissions as well. For least privilege, use a dedicated account with no other roles.
+
+1. Check whether the role and binding names are available.
 
    ```sh
    kubectl get clusterroles
    kubectl get clusterrolebindings,rolebindings --all-namespaces -o wide
    ```
 
-   The name is taken if a role or ClusterRoleBinding is named `drainsim`, or if the `ROLE` column shows `ClusterRole/drainsim`. In that case, do not edit or bind the existing role. Choose a new name that appears in neither result, and use it for `metadata.name` in the file you download in step 2 and for the role and binding names in the later commands. Even if only a binding is left without its role, creating a role with that name immediately grants the permissions to the accounts in the binding.
+   Choose a different name if a ClusterRole or ClusterRoleBinding named `drainsim` already exists, or if the `ROLE` column lists `ClusterRole/drainsim`. Leave the existing role and bindings in place. Use the same unused name for the new role and binding throughout the example.
 
-   If either command fails, you cannot tell whether the name is free, so do not continue.
+   Check both lists. If an old binding still references a deleted role, recreating that role immediately grants its permissions to the subjects of the old binding.
 
-2. Download the ClusterRole file, then check its name and permissions. In Windows PowerShell, use `curl.exe` instead of `curl`.
+   Stop if either command fails.
 
-   ```sh
-   curl -fLO https://raw.githubusercontent.com/drainsim-project/kube-drainsim/v0.1.0/docs/examples/clusterrole.yaml
-   cat clusterrole.yaml
+2. Run the block for your shell. It downloads the ClusterRole into a new temporary directory and displays the file. Stop if the download fails or you see no output.
+
+   Bash
+
+   ```bash
+   roleFile=''
+   roleDir=$(mktemp -d) &&
+     curl -fsSL https://raw.githubusercontent.com/drainsim-project/kube-drainsim/v0.1.0/docs/examples/clusterrole.yaml -o "$roleDir/clusterrole.yaml" &&
+     cat "$roleDir/clusterrole.yaml" &&
+     roleFile="$roleDir/clusterrole.yaml"
    ```
 
-3. Create the ClusterRole.
+   PowerShell
 
-   ```sh
-   kubectl create -f clusterrole.yaml
+   ```powershell
+   $roleFile = $null
+   $roleFile = & {
+       $ErrorActionPreference = 'Stop'
+       $dir = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+       New-Item -ItemType Directory -Path $dir | Out-Null
+       $yaml = Join-Path $dir "clusterrole.yaml"
+       $url = "https://raw.githubusercontent.com/drainsim-project/kube-drainsim/v0.1.0/docs/examples/clusterrole.yaml"
+       Invoke-WebRequest -UseBasicParsing $url -OutFile $yaml
+       Get-Content -LiteralPath $yaml | Out-Host
+       $yaml
+   }
    ```
 
-   Do not use `kubectl apply`, because it can overwrite an existing role with the same name. If you get an `AlreadyExists` error, go back to step 1 and choose another name.
+3. Review the role name and permissions. If you chose a new name in step 1, update `metadata.name` in the file at `$roleFile`. Run the following command in the same terminal.
 
-4. Bind the role by running only the one command that matches your kind of account. Replace `alice`, `drainsim-users`, or `ops:drainsim` with your actual user, group, or `namespace:ServiceAccount`.
+   ```sh
+   kubectl create -f "$roleFile"
+   ```
+
+   Avoid `kubectl apply` here. It can overwrite an existing role. If `kubectl create` returns `AlreadyExists`, go back to step 1 and choose another name.
+
+4. Run only the command for the user, group, or ServiceAccount that needs access. Replace `alice`, `drainsim-users`, or `ops:drainsim` with the actual user, group, or `namespace:ServiceAccount`.
 
    User:
 
@@ -270,34 +308,36 @@ Follow the steps below in order. You need an administrator account that can list
    kubectl create clusterrolebinding drainsim --clusterrole=drainsim --serviceaccount=ops:drainsim
    ```
 
-RBAC permissions add up, so binding this role to an account that already has an administrator role does not reduce its permissions. To run with the least privilege, use an account that has no other roles.
+### Revoke access
 
-To revoke the permissions, delete the binding. Before you delete the role as well, use the second command in step 1 to check that no other binding uses it.
+Delete only the ClusterRoleBinding you created in this example. If you chose a different name, replace `drainsim` with that name. Ask your administrator to revoke centrally managed access and leave shared roles and bindings intact.
 
 ```sh
 kubectl delete clusterrolebinding drainsim
 ```
 
+Before deleting the ClusterRole itself, repeat the second command in step 1. Delete the role only if you created it and no bindings still reference it.
+
 ---
 
 ## Tested environments
 
-The decision rules follow the eviction API and the `kubectl drain` implementation in Kubernetes v1.34, whose official support ended on October 27, 2026. The results were checked in the environments below. The same results are not guaranteed in other environments.
+drainsim follows the eviction API and `kubectl drain` behavior in Kubernetes v1.34. Official support for v1.34 ended on October 27, 2026. Results may vary outside the environments listed below.
 
-| Environment | What was checked |
+| Environment | What we tested |
 | --- | --- |
-| kind v0.33.0, Kubernetes v1.34.11, kubectl v1.34.11 | [Using up and recovering a shared budget, compared with a real drain](https://github.com/drainsim-project/kube-drainsim/pull/41) (in Korean), and the retries and permissions of a server dry run |
-| Standalone API servers v1.34.1, v1.35.0, v1.36.2, v1.37.0, and v1.38.0 with etcd | The number of approvals for two Pods that share one PDB. Pod and PDB status were set directly, without controllers or a scheduler, once per version |
-| kind v0.33.0, Kubernetes v1.37.0, kubectl v1.38.0 | The integration test below, and the permissions that a server dry run needs |
+| kind v0.33.0, Kubernetes v1.34.11, kubectl v1.34.11 | [Shared budget depletion and recovery during a drain](https://github.com/drainsim-project/kube-drainsim/pull/41) (in Korean), plus retries and permissions for server dry runs |
+| Isolated API servers v1.34.1, v1.35.0, v1.36.2, v1.37.0, and v1.38.0 with etcd | Evictions allowed for two Pods sharing a PDB. We set Pod and PDB status directly and ran the test once per version without controllers or a scheduler |
+| kind v0.33.0, Kubernetes v1.37.0, kubectl v1.38.0 | The integration test below and the permissions required for a server dry run |
 
-The Kubernetes v1.37.0 integration test followed the steps in [Shared PDB budget comparison](docs/shared-budget.md) (in Korean) and was run on December 31, 2026.
+On December 31, 2026, we adapted the [shared PDB budget scenario](docs/shared-budget.md) (in Korean) for Kubernetes v1.37.0. We used kubectl v1.38.0 throughout and added two server dry runs, one before the first drain and one after the budget ran out.
 
 | Step | Result |
 | --- | --- |
-| 1. First analysis (1 disruption allowed) | drainsim predicted 1 `evictable` and 1 `no-budget`. The server dry run approved both, and the PDB still allowed 1 disruption |
-| 2. First drain (`--timeout=30s`) | 1 approved. The other was refused for violating the PDB, and the drain ended after 30 seconds with exit code 1. The replacement Pod was Pending and the PDB allowed 0 disruptions. The number of approvals matched the prediction, but the approved Pod was not the first one by name |
-| 3. Server dry run (`--timeout=15s`, 0 disruptions allowed) | Retried every 5 seconds and ended after 15 seconds with exit code 1. The default error output did not name the PDB. In the same state, drainsim showed the PDB name and `disruptionsAllowed=0, desiredHealthy=1 < expectedPods=2`, and exited immediately |
-| 4. Budget recovery and second drain | After the second worker was uncordoned, the replacement Pod became Ready and the PDB allowed 1 disruption again. The remaining Pod changed to `evictable`, and the second drain completed with exit code 0 |
+| 1. Initial check (1 disruption allowed) | drainsim predicted 1 `evictable` and 1 `no-budget`. The server dry run approved both requests and left the budget at 1 |
+| 2. First drain (`--timeout=30s`) | The API server approved one eviction and rejected the other because it would violate the PDB. The count matched the prediction, but a different Pod was evicted. The replacement Pod stayed Pending and the budget fell to 0. After 30 seconds, kubectl exited with code 1 |
+| 3. Server dry run (`--timeout=15s`, 0 disruptions allowed) | kubectl retried every 5 seconds and exited with code 1 after 15 seconds. Its default error message omitted the PDB name. drainsim immediately showed the PDB name and `disruptionsAllowed=0, desiredHealthy=1 < expectedPods=2` |
+| 4. Budget recovery and second drain | After we uncordoned the second worker, the replacement Pod became Ready and the budget returned to 1. drainsim reported `evictable` for the remaining Pod. The second drain exited with code 0 |
 
 ---
 
@@ -321,7 +361,7 @@ Critical bug fixes and security updates will be considered on a best-effort basi
 
 - Bugs: use the [bug report form](https://github.com/drainsim-project/kube-drainsim/issues/new?template=bug_report.yml). The form is in Korean, but you can write in English.
 - Security vulnerabilities: use [private vulnerability reporting](https://github.com/drainsim-project/kube-drainsim/security/advisories/new) instead of a public issue.
-- This is a team project and does not accept external contributions. The team tracks its work in [Issues](https://github.com/drainsim-project/kube-drainsim/issues).
+- We track the team’s work in [Issues](https://github.com/drainsim-project/kube-drainsim/issues). This project does not accept external contributions.
 
 ---
 
