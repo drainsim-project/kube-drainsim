@@ -11,7 +11,7 @@ PDB 때문에 drain이 막히는 사례를 kind 클러스터에서 재현하고,
 - Linux 컨테이너를 실행할 수 있는 Docker 엔진을 켭니다. Windows에서는 사용할 터미널에서 Docker에 접근할 수 있어야 합니다. PowerShell과 WSL 터미널을 중간에 바꾸지 않습니다.
 - [kind 설치 안내](https://kind.sigs.k8s.io/docs/user/quick-start/#installation)에 따라 kind를 준비합니다.
 - kubectl을 준비합니다. [버전 호환 정책](https://kubernetes.io/releases/version-skew-policy/#kubectl)에 따라 API 서버와 한 minor 버전 이내로 맞춥니다.
-- [README의 빌드와 실행](../README.md#빌드와-실행)에 따라 `kubectl-drainsim`을 빌드하고 PATH에 등록합니다.
+- [README의 소스 빌드](../README.ko.md#소스-빌드)에 따라 `kubectl-drainsim`을 빌드하고 PATH에 등록합니다.
 
 이 예시의 재현 기준은 kind `v0.33.0`, Kubernetes `v1.34.11`, kubectl `v1.34.x`입니다. [kind 공식 릴리스](https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0)에 게시된 node image의 digest를 [kind.yaml](examples/kind.yaml)에 고정했습니다. drainsim이 지원하는 버전 범위와는 별개입니다.
 
