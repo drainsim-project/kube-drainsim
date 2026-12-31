@@ -53,7 +53,7 @@ func Pods(ctx context.Context, client kubernetes.Interface, nodeName string) (an
 			continue
 		}
 		if err != nil {
-			return analyze.Snapshot{}, fmt.Errorf("get DaemonSet %s: %w", key, err)
+			return analyze.Snapshot{}, fmt.Errorf("get DaemonSet %q: %w", key, err)
 		}
 		snapshot.DaemonSets = append(snapshot.DaemonSets, *ds)
 	}

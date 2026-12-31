@@ -146,6 +146,22 @@ func TestPodsErrors(t *testing.T) {
 	}
 }
 
+func TestPodsErrorQuotesDaemonSetName(t *testing.T) {
+	client := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}})
+	pod := daemonPod("ops", "one", corev1.PodRunning)
+	pod.OwnerReferences[0].Name = "a/\x1b[31m\n\tb"
+	client.PrependReactor("list", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, &corev1.PodList{Items: []corev1.Pod{pod}}, nil
+	})
+	client.PrependReactor("get", "daemonsets", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("invalid resource name")
+	})
+	_, err := Pods(context.Background(), client, "worker-1")
+	if want := `get DaemonSet "ops/a/\x1b[31m\n\tb": invalid resource name`; err == nil || err.Error() != want {
+		t.Fatalf("got error %q, want %q", err, want)
+	}
+}
+
 func TestPodsEmptyNode(t *testing.T) {
 	client := fake.NewClientset()
 	_, err := Pods(context.Background(), client, "")

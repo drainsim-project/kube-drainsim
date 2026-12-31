@@ -21,7 +21,7 @@ import (
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Stdout, newClient); err != nil {
-		fmt.Fprintf(os.Stderr, "kubectl-drainsim: %v\n", err)
+		fmt.Fprintf(os.Stderr, "kubectl-drainsim: %s\n", output.ErrorText(err))
 		os.Exit(1)
 	}
 }
