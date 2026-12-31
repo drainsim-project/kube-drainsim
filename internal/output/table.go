@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
-	"unicode"
 
 	"github.com/drainsim-project/kube-drainsim/internal/analyze"
 )
@@ -20,21 +19,22 @@ func Table(w io.Writer, verdicts []analyze.Verdict) error {
 		return err
 	}
 	for _, v := range verdicts {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", v.Namespace, v.Name, v.Result, escapeControl(v.Reason)); err != nil {
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", v.Namespace, v.Name, v.Result, escapeControl(v.Reason, false)); err != nil {
 			return err
 		}
 	}
 	return tw.Flush()
 }
 
-// escapeControl은 표의 행과 열을 깨뜨릴 수 있는 제어 문자를 Go 이스케이프 표기로 바꿉니다.
-func escapeControl(s string) string {
+// escapeControl은 표를 깨뜨리거나 터미널을 조작할 수 있는, 출력할 수 없는 문자를 Go 이스케이프 표기로 바꿉니다.
+// keepLines가 true면 줄바꿈과 탭은 바꾸지 않습니다.
+func escapeControl(s string, keepLines bool) string {
 	var b strings.Builder
 	for _, r := range s {
-		if unicode.IsControl(r) {
-			b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
-		} else {
+		if strconv.IsPrint(r) || (keepLines && (r == '\n' || r == '\t')) {
 			b.WriteRune(r)
+		} else {
+			b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
 		}
 	}
 	return b.String()
