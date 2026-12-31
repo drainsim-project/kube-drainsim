@@ -61,6 +61,48 @@ kubeconfig의 실행 주체에는 다음 권한이 필요합니다. 권한 오�
 | `apps` | `daemonsets` | `get` | 대상 Pod의 소유자 DaemonSet이 있는 네임스페이스 |
 | `policy` | `poddisruptionbudgets` | `list` | 대상 Pod가 있는 네임스페이스 |
 
+이 네 가지 권한만 담은 ClusterRole을 [clusterrole.yaml](docs/examples/clusterrole.yaml)로 제공합니다. 노드에 어떤 네임스페이스의 Pod가 있을지 미리 알 수 없으므로 ClusterRoleBinding으로 연결해 모든 네임스페이스의 조회를 허용합니다. 허용한 권한은 drainsim뿐 아니라 그 계정으로 실행하는 다른 도구에도 적용됩니다.
+
+아래 순서대로 저장소 루트에서 실행합니다. 역할과 바인딩을 모든 네임스페이스에서 조회하고 만들 수 있는 관리자 계정이 필요합니다.
+
+1. 사용할 이름이 비어 있는지 확인합니다.
+
+   ```sh
+   kubectl get clusterroles
+   kubectl get clusterrolebindings,rolebindings --all-namespaces -o wide
+   ```
+
+   역할이나 ClusterRoleBinding의 이름이 `drainsim`이거나 `ROLE` 열에 `ClusterRole/drainsim`이 있으면 이미 쓰는 이름입니다. 이때는 기존 역할을 고치거나 연결하지 말고, 두 결과에 없는 새 이름을 정해 예제의 `metadata.name`과 이후 명령의 역할 및 바인딩 이름에 똑같이 사용합니다. 역할 없이 바인딩만 남아 있어도 같은 이름의 역할을 만들면 그 바인딩의 계정에 바로 권한이 생깁니다.
+
+   명령이 하나라도 실패하면 이름이 비어 있는지 알 수 없으므로 다음 단계로 넘어가지 않습니다.
+
+2. ClusterRole을 만듭니다.
+
+   ```sh
+   kubectl create -f docs/examples/clusterrole.yaml
+   ```
+
+   `kubectl apply`는 같은 이름의 역할을 덮어쓸 수 있으므로 사용하지 않습니다. `AlreadyExists` 오류가 나면 1단계로 돌아가 다른 이름을 정합니다.
+
+3. 실행 주체의 종류에 맞는 명령 하나로 역할을 연결합니다. `alice`, `drainsim-users`, `ops:drainsim`은 실제 사용자, 그룹, `네임스페이스:ServiceAccount`로 바꿉니다.
+
+   ```sh
+   # 사용자
+   kubectl create clusterrolebinding drainsim --clusterrole=drainsim --user=alice
+   # 그룹
+   kubectl create clusterrolebinding drainsim --clusterrole=drainsim --group=drainsim-users
+   # ServiceAccount
+   kubectl create clusterrolebinding drainsim --clusterrole=drainsim --serviceaccount=ops:drainsim
+   ```
+
+RBAC 권한은 합산되므로 관리자 역할이 있는 계정에 연결해도 기존 권한은 줄지 않습니다. 최소 권한으로 실행하려면 다른 역할이 없는 계정을 사용합니다.
+
+권한을 회수할 때는 바인딩을 삭제합니다. 역할까지 삭제하려면 1단계의 두 번째 명령으로 그 역할을 쓰는 다른 바인딩이 없는지 먼저 확인합니다.
+
+```sh
+kubectl delete clusterrolebinding drainsim
+```
+
 폐기 가능한 kind 환경에서의 실행과 실제 drain 비교는 [로컬 Kubernetes 검증](docs/local-cluster.md)을 따릅니다.
 
 ---
