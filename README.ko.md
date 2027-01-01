@@ -2,7 +2,7 @@
 
 [English](README.md) | 한국어
 
-노드를 drain하기 전에 `kubectl drainsim <node>`를 실행하면 PodDisruptionBudget(PDB) 때문에 퇴거가 어려운 Pod와 그 이유를 확인할 수 있습니다. drainsim은 클러스터를 조회만 하며 노드를 cordon하거나 drain하지 않습니다.
+drainsim은 노드를 drain하기 전에 PodDisruptionBudget(PDB)이 어떤 Pod의 퇴거를 막을지 예측하는 kubectl 플러그인입니다. `kubectl drainsim <node>`를 실행하면 Pod별 판정과 근거를 확인할 수 있습니다. 클러스터를 조회만 하며 노드를 cordon하거나 drain하지 않습니다.
 
 ## 출력 예시
 

@@ -2,7 +2,7 @@
 
 English | [한국어](README.ko.md)
 
-`kubectl drainsim <node>` shows which Pod evictions a PodDisruptionBudget (PDB) might block and why. It only reads cluster data and never cordons or drains the node.
+Before you drain a node, the drainsim kubectl plugin shows which Pod evictions a PodDisruptionBudget (PDB) might block. Run `kubectl drainsim <node>` to see the result and the reason for each Pod. The plugin only reads cluster data and never cordons or drains the node.
 
 ## Example output
 
