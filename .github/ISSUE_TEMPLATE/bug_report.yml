@@ -3,6 +3,14 @@ description: 잘못된 동작이나 문서 오류를 알려 주세요.
 title: "[Bug] "
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        중대한 버그 수정과 보안 업데이트는 가능한 범위에서 검토합니다. 현재 신규 기능 개발 계획은 없습니다(제한적 유지보수).
+        보안 취약점은 공개 이슈 대신 [비공개 취약점 신고](https://github.com/drainsim-project/kube-drainsim/security/advisories/new)로 알려 주세요.
+
+        You can write in English. Critical bug fixes and security updates will be considered on a best-effort basis. No new features are currently planned (maintenance mode).
+        Please report security vulnerabilities through [private vulnerability reporting](https://github.com/drainsim-project/kube-drainsim/security/advisories/new) instead of a public issue.
   - type: textarea
     id: summary
     attributes:

@@ -11,11 +11,11 @@ PDB 때문에 drain이 막히는 사례를 kind 클러스터에서 재현하고,
 - Linux 컨테이너를 실행할 수 있는 Docker 엔진을 켭니다. Windows에서는 사용할 터미널에서 Docker에 접근할 수 있어야 합니다. PowerShell과 WSL 터미널을 중간에 바꾸지 않습니다.
 - [kind 설치 안내](https://kind.sigs.k8s.io/docs/user/quick-start/#installation)에 따라 kind를 준비합니다.
 - kubectl을 준비합니다. [버전 호환 정책](https://kubernetes.io/releases/version-skew-policy/#kubectl)에 따라 API 서버와 한 minor 버전 이내로 맞춥니다.
-- [README의 빌드와 실행](../README.md#빌드와-실행)에 따라 `kubectl-drainsim`을 빌드하고 PATH에 등록합니다.
+- [README의 소스 빌드](../README.ko.md#소스-빌드)에 따라 `kubectl-drainsim`을 빌드하고 PATH에 등록합니다.
 
 이 예시의 재현 기준은 kind `v0.33.0`, Kubernetes `v1.34.11`, kubectl `v1.34.x`입니다. [kind 공식 릴리스](https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0)에 게시된 node image의 digest를 [kind.yaml](examples/kind.yaml)에 고정했습니다. drainsim이 지원하는 버전 범위와는 별개입니다.
 
-[pdb-blocked.yaml](examples/pdb-blocked.yaml)은 단일 replica Deployment와 `minAvailable: 1`인 PDB를 만듭니다. [공식 런타임 문서에 나오는 pause 이미지](https://kubernetes.io/docs/setup/production-environment/container-runtimes/#overriding-the-sandbox-pause-image)를 Pod 퇴거와 재배치를 관찰하기 위한 최소 대상으로 사용합니다.
+[pdb-blocked.yaml](examples/pdb-blocked.yaml)은 단일 replica Deployment와 `minAvailable: 1`인 PDB를 만듭니다. [공식 런타임 문서에 나오는 pause 이미지](https://kubernetes.io/docs/setup/production-environment/container-runtimes/#override-pause-image-containerd)를 Pod 퇴거와 재배치를 관찰하기 위한 최소 대상으로 사용합니다.
 
 빌드하고 PATH를 설정한 터미널에서 아래 절차를 계속 진행합니다. README의 PATH 설정은 현재 터미널에만 적용됩니다. 새 터미널을 사용한다면 저장소 루트로 이동하고, 사용 중인 셸에 맞춰 PATH를 다시 설정합니다.
 
