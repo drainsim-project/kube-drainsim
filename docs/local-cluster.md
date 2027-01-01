@@ -15,7 +15,7 @@ PDB 때문에 drain이 막히는 사례를 kind 클러스터에서 재현하고,
 
 이 예시의 재현 기준은 kind `v0.33.0`, Kubernetes `v1.34.11`, kubectl `v1.34.x`입니다. [kind 공식 릴리스](https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0)에 게시된 node image의 digest를 [kind.yaml](examples/kind.yaml)에 고정했습니다. drainsim이 지원하는 버전 범위와는 별개입니다.
 
-[pdb-blocked.yaml](examples/pdb-blocked.yaml)은 단일 replica Deployment와 `minAvailable: 1`인 PDB를 만듭니다. [공식 런타임 문서에 나오는 pause 이미지](https://kubernetes.io/docs/setup/production-environment/container-runtimes/#overriding-the-sandbox-pause-image)를 Pod 퇴거와 재배치를 관찰하기 위한 최소 대상으로 사용합니다.
+[pdb-blocked.yaml](examples/pdb-blocked.yaml)은 단일 replica Deployment와 `minAvailable: 1`인 PDB를 만듭니다. [공식 런타임 문서에 나오는 pause 이미지](https://kubernetes.io/docs/setup/production-environment/container-runtimes/#override-pause-image-containerd)를 Pod 퇴거와 재배치를 관찰하기 위한 최소 대상으로 사용합니다.
 
 빌드하고 PATH를 설정한 터미널에서 아래 절차를 계속 진행합니다. README의 PATH 설정은 현재 터미널에만 적용됩니다. 새 터미널을 사용한다면 저장소 루트로 이동하고, 사용 중인 셸에 맞춰 PATH를 다시 설정합니다.
 

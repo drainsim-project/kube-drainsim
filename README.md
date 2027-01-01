@@ -77,40 +77,39 @@ Download the archive for your platform from the [v0.1.0 release](https://github.
 
 **Bash (Linux or macOS)**
 
-1. Download the archive and `checksums.txt` to a new temporary directory.
+Run the entire block. It verifies the checksum and tests the new binary before replacing any existing installation. It updates your PATH only if the installed binary runs successfully.
 
-   ```bash
-   cd "$(mktemp -d)"
-   os="$(uname | tr '[:upper:]' '[:lower:]')"
-   arch="$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')"
-   file="kubectl-drainsim_${os}_${arch}.tar.gz"
-   url="https://github.com/drainsim-project/kube-drainsim/releases/download/v0.1.0"
-   curl -fLO "$url/$file"
-   curl -fLO "$url/checksums.txt"
-   ```
+```bash
+bash <<'BASH' && export PATH="$HOME/.local/bin:$PATH"
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
 
-2. Verify the checksum. Continue only if the result is `OK`.
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+arch=$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
+file="kubectl-drainsim_${os}_${arch}.tar.gz"
+url="https://github.com/drainsim-project/kube-drainsim/releases/download/v0.1.0"
+curl -fLO "$url/$file"
+curl -fLO "$url/checksums.txt"
 
-   Linux:
+awk -v file="$file" '
+  NF == 2 && ($2 == file || $2 == "*" file) { print $1 "  " file; count++ }
+  END { if (count != 1) exit 1 }
+' checksums.txt > checksum || { echo "Expected one checksum for $file" >&2; exit 1; }
+if [[ "$os" == darwin ]]; then
+  shasum -a 256 -c checksum
+else
+  sha256sum -c checksum
+fi
 
-   ```bash
-   grep " $file\$" checksums.txt | sha256sum -c -
-   ```
-
-   macOS:
-
-   ```bash
-   grep " $file\$" checksums.txt | shasum -a 256 -c -
-   ```
-
-3. Extract the binary and add its directory to your PATH.
-
-   ```bash
-   tar -xzf "$file" kubectl-drainsim
-   mkdir -p "$HOME/.local/bin"
-   mv kubectl-drainsim "$HOME/.local/bin/"
-   export PATH="$HOME/.local/bin:$PATH"
-   ```
+tar -xzf "$file" kubectl-drainsim
+./kubectl-drainsim --help >/dev/null
+mkdir -p "$HOME/.local/bin"
+mv kubectl-drainsim "$HOME/.local/bin/"
+"$HOME/.local/bin/kubectl-drainsim" --help
+BASH
+```
 
 **PowerShell (Windows)**
 
