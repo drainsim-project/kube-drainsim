@@ -78,6 +78,8 @@ drainsim은 `kubectl drain`과 같은 순서로 Pod를 거릅니다. 아래 조�
 
 정상 동기화 시 PDB 컨트롤러는 예산을 `currentHealthy - desiredHealthy`로 계산하고, 계산 결과가 0 이하이거나 `expectedPods`가 0 이하이면 0으로 둡니다. eviction 승인 직후에는 예산이 먼저 차감돼 계산값보다 작을 수 있습니다. 롤링 업데이트 중에는 `maxUnavailable: 0`이어도 기대 복제본 2개에 정상 Pod가 3개라면 예산이 1일 수 있습니다. 동기화 실패 때도 예산을 0으로 두므로 숫자만으로 원인을 판단하지 않습니다. 또한 `disruptedPods`에 기록된 기존 Ready Pod는 일시적으로 `currentHealthy`에서 제외됩니다. 삭제되지 않은 Pod의 기록이 만료되면 새 Pod 생성이나 Ready 전환 없이도 다시 계산에 포함되어 예산이 회복될 수 있습니다.
 
+<a name="결과-분류-제안"></a>
+
 ## 결과 분류
 
 | 결과 | 의미 |

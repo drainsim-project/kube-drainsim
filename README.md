@@ -40,7 +40,7 @@ See [Design and scope](docs/design.md) (in Korean) for the full rules and sample
 
 | Case | `kubectl drain --dry-run=server` | `kubectl drainsim` |
 | --- | --- | --- |
-| The PDB starts with zero disruptions allowed | By default, kubectl waits 5 seconds after each HTTP 429 before retrying. Without `--timeout`, retries can continue indefinitely | Shows the PDB name and budget without retrying |
+| A PDB blocks eviction of a Ready Pod because `disruptionsAllowed` is 0 | By default, kubectl waits 5 seconds after each HTTP 429 before retrying. Without `--timeout`, retries can continue indefinitely | Shows the PDB name and budget without retrying |
 | Permissions beyond read access | `patch` on `nodes` unless the node is already cordoned, and `create` on `pods/eviction` to request evictions | None. See [Permissions](#permissions) |
 
 Both comparisons use `--ignore-daemonsets --delete-emptydir-data --force=false`.
@@ -157,7 +157,7 @@ Building the plugin requires Go 1.27.5 or later. By default, Go 1.21 and later c
 go install github.com/drainsim-project/kube-drainsim/cmd/kubectl-drainsim@v0.1.0
 ```
 
-Go installs the binary in `GOBIN`. If `GOBIN` is unset, it uses the `bin` directory under the path returned by `go env GOPATH`. Add the installation directory to your PATH.
+If `GOBIN` is set, add that directory to your PATH. Otherwise, add the `bin` directory under the first path listed by `go env GOPATH`.
 
 ### Build from source
 

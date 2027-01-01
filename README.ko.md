@@ -40,7 +40,7 @@ drainsim은 Pod별로 결과를 표시합니다. `needs-flag`가 하나라도 �
 
 | 조건 | `kubectl drain --dry-run=server` | `kubectl drainsim` |
 | --- | --- | --- |
-| 처음부터 PDB 허용량이 0일 때 | 기본 설정에서는 HTTP 429를 받으면 5초 후 재시도. `--timeout`을 지정하지 않으면 재시도가 끝나지 않을 수 있음 | 재시도 없이 PDB 이름과 허용량 표시 |
+| PDB의 `disruptionsAllowed`가 0이라 Ready 상태인 Pod의 퇴거가 거절될 때 | 기본 설정에서는 HTTP 429를 받으면 5초 후 재시도. `--timeout`을 지정하지 않으면 재시도가 끝나지 않을 수 있음 | 재시도 없이 PDB 이름과 허용량 표시 |
 | 조회 외에 필요한 권한 | 아직 cordon하지 않은 노드에는 `nodes`의 `patch`, 퇴거 요청에는 `pods/eviction`의 `create` | 없음. [조회 권한](#조회-권한)만 필요 |
 
 두 비교 모두 `--ignore-daemonsets --delete-emptydir-data --force=false`를 사용했습니다.
@@ -157,7 +157,7 @@ macOS용 실행 파일에는 Apple Developer ID 서명이 없어 첫 실행이 �
 go install github.com/drainsim-project/kube-drainsim/cmd/kubectl-drainsim@v0.1.0
 ```
 
-`GOBIN`을 PATH에 추가합니다. `GOBIN`을 따로 설정하지 않았다면 `go env GOPATH`로 확인한 경로 아래의 `bin` 디렉터리를 추가합니다.
+`GOBIN`을 설정했다면 해당 디렉터리를 PATH에 추가합니다. 설정하지 않았다면 `go env GOPATH`가 출력하는 첫 번째 경로 아래의 `bin` 디렉터리를 추가합니다.
 
 ### 소스 빌드
 
